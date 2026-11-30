@@ -9,6 +9,9 @@ import {
 import { LISTS, APP_LISTS, listForTable } from "./lists.js";
 import { planLoad, planPrune, compareColumns } from "./load-plan.js";
 import { readModelLock } from "./model-lock.js";
+import { loadVehicles } from "../data/vehicles.js";
+import { targetListNames } from "../data/store.js";
+import { planModelSync, syncVehiclesToModels } from "../data/master-store.js";
 
 // 운영에서 쓰기 전에 입력해야 하는 확인 문구
 const PROD_CONFIRM_WORD = "PRD";
@@ -206,7 +209,7 @@ async function buildPlans(result, baseline) {
     const items = await readListItems(found.id, def.columns.map((c) => c.name));
     // 모델 고정 목록을 쓰는 List 면 목록을 읽어 넘긴다. 목록 파일이 없으면 고정 없이 비교한다
     if (baseline) {
-      plans.push({ table, def, listId: found.id, plan: planLoad(table, { ...def, lock: undefined }, items), note: "" });
+      plans.push({ table, def, listId: found.id, items, plan: planLoad(table, { ...def, lock: undefined }, items), note: "" });
       continue;
     }
     const lock = def.lock ? await readModelLock() : null;
@@ -215,6 +218,7 @@ async function buildPlans(result, baseline) {
       table,
       def,
       listId: found.id,
+      items,
       plan: planLoad(table, def, items, { lockedKeys: lock?.keys, keepEmptyKeys }),
       note: "",
       lockSize: def.lock ? lock?.keys.size ?? null : undefined,
@@ -223,12 +227,14 @@ async function buildPlans(result, baseline) {
   return plans;
 }
 
-function planTable(plans) {
+// checks: 행마다의 "적재" 체크박스(plans 와 같은 순서)
+function planTable(plans, checks) {
   return grid(
-    ["대상 List", "결과 표", "추가", "변경", "동일", "List 에만 있음", "문제"],
-    plans.map(({ table, def, plan, note }) =>
+    ["적재", "대상 List", "결과 표", "추가", "변경", "동일", "List 에만 있음", "문제"],
+    plans.map(({ table, def, plan, note }, i) =>
       plan
         ? cells(
+            checks[i],
             def.listName,
             table.name,
             plan.adds,
@@ -237,9 +243,59 @@ function planTable(plans) {
             plan.onlyInList,
             plan.problems.join(" / ") || "-"
           )
-        : cells(def?.listName ?? "-", table.name, "-", "-", "-", "-", note)
+        : cells(checks[i], def?.listName ?? "-", table.name, "-", "-", "-", "-", note)
     )
   );
+}
+
+// ---- Model Master 를 차량에 반영 ----
+
+const MODEL_LIST_ID = "modelMaster";
+const LEAD_DAYS = "lead_days";
+// 차량 반영이 쓰는 차량 List 를 알아내는 데 쓰는 열(모델 속성과 Shipping Calc)
+const SYNC_FIELDS = ["model_year", "shipping_calc"];
+
+const isModelPlan = (p) => p.def?.id === MODEL_LIST_ID && Boolean(p.plan) && !p.plan.problems.length;
+
+// Model Master 를 적재한 뒤의 모델 행(List 의 지금 값에 결과 표의 행을 얹은 것)과,
+// 이번 적재로 리드타임(일)이 바뀌는 모델(moma_no → 넣을 값)
+function modelsAfterLoad({ table, def, items, plan }) {
+  const names = def.columns.map((c) => c.name);
+  const byKey = new Map();
+  const keyOfItem = new Map();
+  for (const item of items) {
+    const key = item.fields[def.key];
+    if (key == null || key === "") continue;
+    keyOfItem.set(item.id, String(key));
+    byKey.set(String(key), Object.fromEntries(names.map((name) => [name, item.fields[name] ?? ""])));
+  }
+  const indexes = names.map((name) => table.columns.indexOf(name));
+  const keyIndex = table.columns.indexOf(def.key);
+  for (const row of table.rows) {
+    const key = row[keyIndex];
+    if (key == null || key === "") continue;
+    const model = Object.fromEntries(names.map((name, i) => [name, row[indexes[i]] ?? ""]));
+    model[def.key] = String(key);
+    byKey.set(String(key), model);
+  }
+  const leadPlanned = new Map();
+  for (const op of plan.ops) {
+    if (op.kind === "update" && LEAD_DAYS in op.fields) leadPlanned.set(keyOfItem.get(op.id), op.fields[LEAD_DAYS]);
+  }
+  return { models: [...byKey.values()], leadPlanned };
+}
+
+// 차량 반영 계획의 열별 대수
+function syncColumnCounts(syncPlan) {
+  const counts = {};
+  for (const { vehicle, inputs } of syncPlan) {
+    for (const [name, value] of Object.entries(inputs)) {
+      if (String(vehicle[name] ?? "").trim() !== String(value)) counts[name] = (counts[name] ?? 0) + 1;
+    }
+  }
+  return Object.entries(counts)
+    .map(([name, n]) => `${name} ${n}`)
+    .join(" · ");
 }
 
 function changedColumnsNote(plans) {
@@ -439,7 +495,16 @@ export function loadSection(result, setStatus, options = {}) {
     setStatus("List 의 현재 내용을 읽어 비교하는 중...");
     try {
       const plans = await buildPlans(result, baseline);
-      showPlans(plans);
+      // 차량 반영 미리보기에 쓸 차량. 읽지 못하면 차량 반영 칸을 내지 않는다
+      let vehicles = null;
+      if (!baseline && plans.some(isModelPlan)) {
+        try {
+          ({ vehicles } = await loadVehicles({ refresh: true }));
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      showPlans(plans, vehicles);
     } catch (err) {
       console.error(err);
       setStatus(`적재 계획 실패: ${describeError(err)}`, true);
@@ -448,74 +513,151 @@ export function loadSection(result, setStatus, options = {}) {
     }
   });
 
-  function showPlans(plans) {
-    const blocked = plans.some((p) => !p.plan || p.plan.problems.length);
-    const total = plans.reduce((n, p) => n + (p.plan?.ops.length ?? 0), 0);
+  // vehicles: 차량 반영 미리보기에 쓸 차량 행(없으면 차량 반영 칸을 내지 않는다)
+  function showPlans(plans, vehicles) {
+    // 행마다 적재할지 고른다. 처음에는 모두 고른 상태다
+    const checks = plans.map((p) => {
+      const check = mk("input", { type: "checkbox", "aria-label": `${p.def?.listName ?? p.table.name} 적재` });
+      check.checked = true;
+      check.addEventListener("change", renderActions);
+      return check;
+    });
+
+    // Model Master 를 차량에 반영: 적재 뒤의 모델 행과 지금 차량을 비교한 계획(실행할 때 다시 읽어 계산한다)
+    const modelEntry = vehicles ? plans.find(isModelPlan) : null;
+    const after = modelEntry ? modelsAfterLoad(modelEntry) : null;
+    const syncPlan = after ? planModelSync(vehicles, after.models, new Set(after.leadPlanned.keys())) : [];
+    const syncCheck = mk("input", { type: "checkbox" });
+    syncCheck.addEventListener("change", renderActions);
+    const syncNode = modelEntry
+      ? mk(
+          "div",
+          null,
+          mk("p", null, mk("label", null, syncCheck, ` ${modelEntry.def.listName} 를 차량에 반영 — 대상 ${syncPlan.length}대`)),
+          mk(
+            "p",
+            { class: "hint" },
+            "차량의 moma_no 로 연결된 모델 행과 모델 속성이 다른 차량을 맞춥니다. 그 밖의 차량 열은 바꾸지 않습니다. " +
+              "리드타임(일)이 바뀐 모델은 선적 전 차량의 Shipping Calc 를 다시 계산합니다. 차량 이력에 남습니다. " +
+              "실행할 때 List 를 다시 읽어 계산합니다." +
+              (syncPlan.length ? ` 바뀌는 열 — ${syncColumnCounts(syncPlan)}` : "")
+          )
+        )
+      : null;
+
+    const actions = mk("div");
     body.replaceChildren(
-      planTable(plans),
+      planTable(plans, checks),
       changedColumnsNote(plans) ?? "",
       lockNote(plans) ?? "",
       exemptNote(plans) ?? "",
       keptEmptyNote(plans) ?? "",
-      unresolvedNote(plans) ?? ""
+      unresolvedNote(plans) ?? "",
+      syncNode ?? "",
+      actions
     );
+    renderActions();
 
-    if (blocked) {
-      body.append(mk("p", { class: "error" }, "문제가 있어 적재할 수 없습니다. 위 표의 문제 열을 확인하세요."));
-      setStatus("적재 계획에 문제가 있습니다.", true);
-      return;
-    }
-    if (!total) {
-      body.append(mk("p", { class: "hint" }, "List 가 전처리 결과와 같습니다. 쓸 것이 없습니다."));
-      setStatus("적재할 변경이 없습니다.");
-      return;
-    }
+    function renderActions() {
+      const chosen = plans.filter((_, i) => checks[i].checked);
+      // 차량 반영은 Model Master 를 적재할 때만 고를 수 있다
+      syncCheck.disabled = !chosen.includes(modelEntry);
+      if (syncCheck.disabled) syncCheck.checked = false;
+      const sync = syncCheck.checked;
+      const blocked = chosen.some((p) => !p.plan || p.plan.problems.length);
+      const total = chosen.reduce((n, p) => n + (p.plan?.ops.length ?? 0), 0);
+      actions.replaceChildren();
 
-    const confirm = prodConfirm();
-    const runButton = mk("button", { type: "button" }, `적재 실행 (${total}건)`);
-    runButton.addEventListener("click", async () => {
-      if (!confirm.isConfirmed()) {
-        setStatus("확인 문구가 맞지 않습니다.", true);
+      if (!chosen.length) {
+        actions.append(mk("p", { class: "hint" }, "적재할 List 를 고르세요."));
+        setStatus("적재할 List 를 고르세요.");
         return;
       }
-      runButton.disabled = true;
-      planButton.disabled = true;
-      const rows = [];
-      try {
-        for (const { def, listId, plan } of plans) {
-          if (!plan.ops.length) continue;
-          const outcome = await writeListItems(listId, plan.ops, (done, all) =>
-            setStatus(`${def.listName} 에 쓰는 중... ${done}/${all}`)
-          );
-          const codes = [...new Set(outcome.failed.map((f) => `${f.status} ${f.code}`))];
-          rows.push(cells(def.listName, plan.ops.length, outcome.ok, outcome.failed.length, codes.join(", ") || "-"));
-        }
-        body.append(
-          mk("h4", null, "적재 결과"),
-          grid(["대상 List", "시도", "성공", "실패", "실패 코드"], rows),
-          mk("p", { class: "hint" }, "\"적재 계획 보기\"를 다시 누르면 남은 차이를 확인할 수 있습니다.")
-        );
-        setStatus("적재를 마쳤습니다.");
-      } catch (err) {
-        console.error(err);
-        setStatus(`적재 실패: ${describeError(err)}`, true);
-      } finally {
-        planButton.disabled = false;
+      if (blocked) {
+        actions.append(mk("p", { class: "error" }, "문제가 있어 적재할 수 없습니다. 위 표의 문제 열을 확인하세요."));
+        setStatus("적재 계획에 문제가 있습니다.", true);
+        return;
       }
-    });
-    body.append(
-      mk(
-        "p",
-        { class: "hint" },
-        `대상(${ENV.label}): ${plans.map((p) => p.def.listName).join(", ")}. ` +
-          "추가와 변경만 씁니다. List 에만 있는 행은 지우지 않습니다. " +
-          "변경은 List 의 현재 값을 전처리 결과로 바꿉니다." +
-          (baseline ? " 1차(복구): 모델 고정 목록과 \"빈 값으로 지우지 않음\"을 적용하지 않습니다." : "")
-      ),
-      confirm.node ?? "",
-      runButton
-    );
-    setStatus(`적재 계획: ${total}건`);
+      if (!total && !(sync && syncPlan.length)) {
+        actions.append(mk("p", { class: "hint" }, "List 가 전처리 결과와 같습니다. 쓸 것이 없습니다."));
+        setStatus("적재할 변경이 없습니다.");
+        return;
+      }
+
+      const confirm = prodConfirm();
+      const label = `${total}건` + (sync ? ` + 차량 ${syncPlan.length}대` : "");
+      const runButton = mk("button", { type: "button" }, `적재 실행 (${label})`);
+      runButton.addEventListener("click", async () => {
+        if (!confirm.isConfirmed()) {
+          setStatus("확인 문구가 맞지 않습니다.", true);
+          return;
+        }
+        runButton.disabled = true;
+        planButton.disabled = true;
+        for (const check of [...checks, syncCheck]) check.disabled = true;
+        const rows = [];
+        try {
+          for (const { def, listId, plan } of chosen) {
+            if (!plan.ops.length) continue;
+            const outcome = await writeListItems(listId, plan.ops, (done, all) =>
+              setStatus(`${def.listName} 에 쓰는 중... ${done}/${all}`)
+            );
+            const codes = [...new Set(outcome.failed.map((f) => `${f.status} ${f.code}`))];
+            rows.push(cells(def.listName, plan.ops.length, outcome.ok, outcome.failed.length, codes.join(", ") || "-"));
+          }
+          if (rows.length) {
+            actions.append(mk("h4", null, "적재 결과"), grid(["대상 List", "시도", "성공", "실패", "실패 코드"], rows));
+          }
+          let troubled = false;
+          if (sync) {
+            const out = await syncVehiclesToModels(after.leadPlanned, (done, all) =>
+              setStatus(`차량에 반영하는 중... ${done}/${all}`)
+            );
+            troubled = out.conflicts + out.denied + out.failed + out.historyFailed > 0;
+            actions.append(
+              mk("h4", null, "차량 반영 결과"),
+              grid(
+                ["대상", "저장", "충돌", "권한 없음", "실패", "실패 코드", "이력 기록 실패"],
+                [
+                  cells(
+                    out.targets,
+                    out.saved,
+                    out.conflicts,
+                    out.denied,
+                    out.failed,
+                    out.codes.join(", ") || "-",
+                    out.historyFailed ? `${out.historyFailed} (${out.historyCodes.join(", ")})` : 0
+                  ),
+                ]
+              )
+            );
+          }
+          actions.append(
+            mk("p", { class: "hint" }, "\"적재 계획 보기\"를 다시 누르면 남은 차이를 확인할 수 있습니다.")
+          );
+          setStatus(troubled ? "적재를 마쳤습니다. 차량 반영에 저장하지 못한 것이 있습니다." : "적재를 마쳤습니다.", troubled);
+        } catch (err) {
+          console.error(err);
+          setStatus(`적재 실패: ${describeError(err)}`, true);
+        } finally {
+          planButton.disabled = false;
+        }
+      });
+      actions.append(
+        mk(
+          "p",
+          { class: "hint" },
+          `대상(${ENV.label}): ${chosen.map((p) => p.def.listName).join(", ")}` +
+            (sync ? ` · 차량 반영: ${targetListNames(SYNC_FIELDS).join(", ")}` : "") +
+            ". 추가와 변경만 씁니다. List 에만 있는 행은 지우지 않습니다. " +
+            "변경은 List 의 현재 값을 전처리 결과로 바꿉니다." +
+            (baseline ? " 1차(복구): 모델 고정 목록과 \"빈 값으로 지우지 않음\"을 적용하지 않습니다." : "")
+        ),
+        confirm.node ?? "",
+        runButton
+      );
+      setStatus(`적재 계획: ${label}`);
+    }
   }
 
   const section = mk(

@@ -486,6 +486,7 @@ const DICTIONARY = {
   "확정하는 TSC 입고일은 실제 입고일이라 오늘({d}) 이후 날짜는 넣을 수 없습니다.": "A confirmed TSC arrival date is the actual arrival date, so a date after today ({d}) cannot be entered.",
   "TSC 입고일 확정 · {v}": "TSC arrival confirmed · {v}",
   "확정하면 이 선박 차량 {n}대의 TSC Arrival 에 날짜가 들어가고, In Transit {m}대가 Bonded Stock 으로 바뀝니다. 바로 저장됩니다.": "Confirming writes the date to TSC Arrival on this vessel's {n} vehicles and moves {m} In Transit vehicles to Bonded Stock. It is saved immediately.",
+  "확정한 TSC 입고일을 지우면 확정이 취소되어 Bonded Stock {n}대가 In Transit 으로 돌아갑니다.": "Clearing a confirmed TSC arrival date cancels the confirmation, and {n} Bonded Stock vehicles go back to In Transit.",
   "TSC 입고일": "TSC arrival date",
   "차량 {n}대에 반영": "Applied to {n} vehicles",
   "선적·입항 저장": "Save shipping & arrival",

@@ -403,6 +403,9 @@ export function vesselsCard(vehicles, notes, notice, hooks) {
     }
   }
 
+  // 확정한 TSC 입고일을 지우는 입력인가(확정 취소). 날짜를 다른 날로 고치는 것은 확정 그대로다.
+  const unconfirms = (y, p) => y.confirmed && p.tsc === "";
+
   // ---- 편집 종료: 저장 ----
   async function save() {
     if (edit.saving) return;
@@ -418,7 +421,13 @@ export function vesselsCard(vehicles, notes, notice, hooks) {
         const inputs = {};
         for (const [name, field] of Object.entries(VEHICLE_FIELD)) if (name in p) inputs[field] = p[name];
         if ("tsc" in p && y.confirmed) inputs.tsc_arrival_date = p.tsc;
-        if (Object.keys(inputs).length) for (const v of y.vehicles) edits.push({ vehicle: v, inputs, voyage: true });
+        // 확정 취소: 확정 때 Bonded Stock 으로 바꾼 차량을 In Transit 으로 되돌린다
+        const back = unconfirms(y, p) ? { ...inputs, current_status: STATUS.IN_TRANSIT } : inputs;
+        if (Object.keys(inputs).length) {
+          for (const v of y.vehicles) {
+            edits.push({ vehicle: v, inputs: v.current_status === STATUS.BONDED_STOCK ? back : inputs, voyage: true });
+          }
+        }
         const note = {};
         if ("gw" in p) note.gw = p.gw;
         if ("tsc" in p && !y.confirmed) note.tsc_planned = p.tsc;
@@ -471,6 +480,11 @@ export function vesselsCard(vehicles, notes, notice, hooks) {
     const keys = [...edit.pending.keys()].filter((key) => byKey.has(key));
     const cars = keys.reduce((n, key) => n + byKey.get(key).vehicles.length, 0);
     const hasNotice = edit.notice !== undefined;
+    // 확정 취소로 In Transit 으로 돌아갈 차량 수
+    const reverting = keys
+      .map((key) => byKey.get(key))
+      .filter((y) => unconfirms(y, edit.pending.get(y.key)))
+      .reduce((n, y) => n + y.vehicles.filter((v) => v.current_status === STATUS.BONDED_STOCK).length, 0);
     const targets = [...(keys.length ? [...targetListNames(["bl_no"]), voyageListName()] : []), ...(hasNotice ? [noticeFileName()] : [])];
     openModal(
       tx("선적·입항 저장"),
@@ -481,6 +495,9 @@ export function vesselsCard(vehicles, notes, notice, hooks) {
               m: num(pendingCount() - (hasNotice ? 1 : 0)),
               c: num(cars),
             }))
+          : null,
+        reverting
+          ? mk("div", { class: "callout" }, tx("확정한 TSC 입고일을 지우면 확정이 취소되어 Bonded Stock {n}대가 In Transit 으로 돌아갑니다.", { n: num(reverting) }))
           : null,
         hasNotice ? mk("p", null, tx("공지를 저장합니다.")) : null,
         mk("p", { class: "muted small" }, `${tx("대상")}(${ENV.label}): ${targets.join(", ")}`),

@@ -147,44 +147,35 @@ export function planVehicleEdits(vehicles, models, colors) {
 
 /**
  * 차량을 연결된(moma_no) 모델 행과 맞출 때 차량에 넣게 될 값. Model Master 만 적재할 때 쓴다.
- * 모델 속성은 마스터와 다른 것을 모두 맞추고, Shipping Calc 는 leadChanged 의 모델만 다시 계산한다.
+ * 모델 속성은 마스터와 다른 것을 모두 맞추고, 선적 전 차량의 Shipping Calc 도 그 모델의 리드타임(일)으로
+ * 다시 계산해 다른 것을 맞춘다(이번에 리드타임이 바뀌었는지는 보지 않는다 — 다시 돌려도 같은 결과가 나오게).
  * @param {object[]} vehicles 차량 행
  * @param {object[]} models Model Master 행(맞출 기준)
- * @param {Set<string>} [leadChanged] 리드타임(일)이 바뀐 모델의 moma_no
  * @returns {Array<{vehicle, inputs, key: string}>} 지금 값과 같은 차량은 뺀다
  */
-export function planModelSync(vehicles, models, leadChanged = new Set()) {
+export function planModelSync(vehicles, models) {
   const edits = models.map((model) => {
     const row = { ...model };
-    const patch = {};
+    const patch = { lead_days: model.lead_days };
     for (const field of Object.keys(VEHICLE_FIELD)) {
       row[field] = isBlank(model[field]) ? "" : String(model[field]).trim();
       patch[field] = row[field];
     }
-    if (leadChanged.has(String(model.moma_no))) patch.lead_days = model.lead_days;
     return { row, patch };
   });
   return planVehicleEdits(vehicles, edits, []).model;
 }
 
 /**
- * Model Master 와 차량을 다시 읽어, 차량의 모델 속성을 연결된 모델 행에 맞춘다(차량 이력에 남는다).
- * @param {Map<string, any>} [leadPlanned] 이번 적재로 리드타임(일)을 바꾸려던 모델(moma_no → 넣으려던 값).
- *   List 에 그 값이 들어간 모델만 Shipping Calc 를 다시 계산한다
+ * Model Master 와 차량을 다시 읽어, 차량의 모델 속성과 Shipping Calc 를 연결된 모델 행에 맞춘다(차량 이력에 남는다).
  * @param {(done: number, total: number) => void} [onProgress]
  * @returns {Promise<{targets: number, saved: number, conflicts: number, denied: number, failed: number,
  *   codes: string[], historyFailed: number, historyCodes: string[]}>}
  */
-export async function syncVehiclesToModels(leadPlanned = new Map(), onProgress) {
+export async function syncVehiclesToModels(onProgress) {
   const models = await loadModelMaster({ refresh: true });
   const { vehicles } = await loadVehicles({ refresh: true });
-  const text = (value) => (isBlank(value) ? "" : String(value));
-  const leadChanged = new Set(
-    models
-      .filter((m) => leadPlanned.has(String(m.moma_no)) && text(leadPlanned.get(String(m.moma_no))) === text(m.lead_days))
-      .map((m) => String(m.moma_no))
-  );
-  const plan = planModelSync(vehicles, models, leadChanged);
+  const plan = planModelSync(vehicles, models);
   const summary = { targets: plan.length, saved: 0, conflicts: 0, denied: 0, failed: 0, codes: [], historyFailed: 0, historyCodes: [] };
   if (!plan.length) return summary;
   const out = await saveVehicles(

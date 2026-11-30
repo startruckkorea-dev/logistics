@@ -251,22 +251,19 @@ function planTable(plans, checks) {
 // ---- Model Master 를 차량에 반영 ----
 
 const MODEL_LIST_ID = "modelMaster";
-const LEAD_DAYS = "lead_days";
+const MAIN_LIST_ID = "logisticsMain";
 // 차량 반영이 쓰는 차량 List 를 알아내는 데 쓰는 열(모델 속성과 Shipping Calc)
 const SYNC_FIELDS = ["model_year", "shipping_calc"];
 
 const isModelPlan = (p) => p.def?.id === MODEL_LIST_ID && Boolean(p.plan) && !p.plan.problems.length;
 
-// Model Master 를 적재한 뒤의 모델 행(List 의 지금 값에 결과 표의 행을 얹은 것)과,
-// 이번 적재로 리드타임(일)이 바뀌는 모델(moma_no → 넣을 값)
-function modelsAfterLoad({ table, def, items, plan }) {
+// Model Master 를 적재한 뒤의 모델 행(List 의 지금 값에 결과 표의 행을 얹은 것)
+function modelsAfterLoad({ table, def, items }) {
   const names = def.columns.map((c) => c.name);
   const byKey = new Map();
-  const keyOfItem = new Map();
   for (const item of items) {
     const key = item.fields[def.key];
     if (key == null || key === "") continue;
-    keyOfItem.set(item.id, String(key));
     byKey.set(String(key), Object.fromEntries(names.map((name) => [name, item.fields[name] ?? ""])));
   }
   const indexes = names.map((name) => table.columns.indexOf(name));
@@ -278,11 +275,7 @@ function modelsAfterLoad({ table, def, items, plan }) {
     model[def.key] = String(key);
     byKey.set(String(key), model);
   }
-  const leadPlanned = new Map();
-  for (const op of plan.ops) {
-    if (op.kind === "update" && LEAD_DAYS in op.fields) leadPlanned.set(keyOfItem.get(op.id), op.fields[LEAD_DAYS]);
-  }
-  return { models: [...byKey.values()], leadPlanned };
+  return [...byKey.values()];
 }
 
 // 차량 반영 계획의 열별 대수
@@ -523,27 +516,28 @@ export function loadSection(result, setStatus, options = {}) {
       return check;
     });
 
-    // Model Master 를 차량에 반영: 적재 뒤의 모델 행과 지금 차량을 비교한 계획(실행할 때 다시 읽어 계산한다)
+    // Model Master 를 차량에 반영: 적재 뒤의 모델 행과 지금 차량을 비교한 계획(실행할 때 다시 읽어 계산한다).
+    // 차량 List(Main)를 빼고 Model Master 를 적재하면 항상 같이 한다. Main 도 적재하면 차량 값은 결과 표에서 온다
     const modelEntry = vehicles ? plans.find(isModelPlan) : null;
-    const after = modelEntry ? modelsAfterLoad(modelEntry) : null;
-    const syncPlan = after ? planModelSync(vehicles, after.models, new Set(after.leadPlanned.keys())) : [];
-    const syncCheck = mk("input", { type: "checkbox" });
-    syncCheck.addEventListener("change", renderActions);
+    const mainEntry = plans.find((p) => p.def?.id === MAIN_LIST_ID);
+    const syncPlan = modelEntry ? planModelSync(vehicles, modelsAfterLoad(modelEntry)) : [];
     const syncNode = modelEntry
       ? mk(
           "div",
           null,
-          mk("p", null, mk("label", null, syncCheck, ` ${modelEntry.def.listName} 를 차량에 반영 — 대상 ${syncPlan.length}대`)),
+          mk("p", null, `차량 반영 — ${modelEntry.def.listName} 만 적재하면(${mainEntry?.def.listName ?? "차량 List"} 체크 해제) 차량 ${syncPlan.length}대에 같이 반영합니다.`),
           mk(
             "p",
             { class: "hint" },
-            "차량의 moma_no 로 연결된 모델 행과 모델 속성이 다른 차량을 맞춥니다. 그 밖의 차량 열은 바꾸지 않습니다. " +
-              "리드타임(일)이 바뀐 모델은 선적 전 차량의 Shipping Calc 를 다시 계산합니다. 차량 이력에 남습니다. " +
+            "차량의 moma_no 로 연결된 모델 행과 모델 속성이 다른 차량을 맞추고, 선적 전 차량의 Shipping Calc 를 " +
+              "그 모델의 리드타임(일)으로 다시 계산합니다. 그 밖의 차량 열은 바꾸지 않습니다. 차량 이력에 남습니다. " +
               "실행할 때 List 를 다시 읽어 계산합니다." +
               (syncPlan.length ? ` 바뀌는 열 — ${syncColumnCounts(syncPlan)}` : "")
           )
         )
-      : null;
+      : !baseline && plans.some(isModelPlan)
+        ? mk("p", { class: "error" }, "차량을 읽지 못해 차량 반영을 할 수 없습니다. \"적재 계획 보기\"를 다시 눌러 보세요.")
+        : null;
 
     const actions = mk("div");
     body.replaceChildren(
@@ -560,10 +554,8 @@ export function loadSection(result, setStatus, options = {}) {
 
     function renderActions() {
       const chosen = plans.filter((_, i) => checks[i].checked);
-      // 차량 반영은 Model Master 를 적재할 때만 고를 수 있다
-      syncCheck.disabled = !chosen.includes(modelEntry);
-      if (syncCheck.disabled) syncCheck.checked = false;
-      const sync = syncCheck.checked;
+      // 차량 반영: Model Master 를 적재하고 차량 List(Main)는 적재하지 않을 때
+      const sync = Boolean(modelEntry) && chosen.includes(modelEntry) && !chosen.includes(mainEntry);
       const blocked = chosen.some((p) => !p.plan || p.plan.problems.length);
       const total = chosen.reduce((n, p) => n + (p.plan?.ops.length ?? 0), 0);
       actions.replaceChildren();
@@ -594,7 +586,7 @@ export function loadSection(result, setStatus, options = {}) {
         }
         runButton.disabled = true;
         planButton.disabled = true;
-        for (const check of [...checks, syncCheck]) check.disabled = true;
+        for (const check of checks) check.disabled = true;
         const rows = [];
         try {
           for (const { def, listId, plan } of chosen) {
@@ -610,7 +602,7 @@ export function loadSection(result, setStatus, options = {}) {
           }
           let troubled = false;
           if (sync) {
-            const out = await syncVehiclesToModels(after.leadPlanned, (done, all) =>
+            const out = await syncVehiclesToModels((done, all) =>
               setStatus(`차량에 반영하는 중... ${done}/${all}`)
             );
             troubled = out.conflicts + out.denied + out.failed + out.historyFailed > 0;

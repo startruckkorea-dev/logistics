@@ -22,8 +22,9 @@ import { STATUS } from "./status.js";
 const PRODUCED = [STATUS.IN_PRODUCTION, STATUS.SHIPMENT_SCHEDULED, STATUS.IN_TRANSIT, STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
 // 이미 들어온 차량의 상태. 이 상태가 아닌 차량의 추정 입항월은 당월보다 앞에 두지 않는다
 const ARRIVED = [STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
-// 미배정 이월 차량의 입항월: 당월에서 이만큼 뒤의 달. 당월과 다음 달에는 운송 중으로 센다
-const CARRIED_ARRIVAL_AFTER = 2;
+// 미배정 이월 차량의 입항월: 당월에서 이만큼 뒤의 달. 당월과 다음 달에는 운송 중으로 센다.
+// 선적·입항의 월별 표(derive.js 의 arrivalSchedule)도 이 값을 써서 "미배정 이월" 열을 같은 달에 둔다
+export const CARRIED_ARRIVAL_AFTER = 2;
 
 /** 계획 구간이 시작하는 달: 당월의 다다음 달 */
 export const firstPlanMonth = (current) => addMonths(current, 2);

@@ -2,6 +2,7 @@
 import { tx } from "../app/i18n.js";
 import { addMonths, diffDays } from "../domain/dates.js";
 import { STATUS } from "../domain/status.js";
+import { CARRIED_ARRIVAL_AFTER } from "../domain/kufri.js";
 import { MY_KEYS, MY_OTHER, MY_COLORS, STAGES } from "./stages.js";
 import { VEHICLE_ORDER } from "./columns.js";
 
@@ -258,7 +259,8 @@ export const voyageMonth = (voyage) => (voyage.eta_final || voyage.eta_carrier |
  *   onlyMonth : 그 달만 집계
  *   range     : 기간 안의 모든 달을 열로 둔다
  *   unassigned: 미배정 차량(isUnassigned)을 추정 입항월(PM + 리드타임)의 "미배정" 열로 집계.
- *               그 달이 기준월보다 앞인 차량(이월)은 기준월의 "미배정 이월" 열로 모은다. PM 이 없는 차량은 놓을 달이 없어 뺀다
+ *               그 달이 기준월보다 앞인 차량(이월)은 선박도 없어 기준월에 들어올 수 없으므로, KUFRI 와 같이
+ *               기준월 + CARRIED_ARRIVAL_AFTER 달의 "미배정 이월" 열로 모은다. PM 이 없는 차량은 놓을 달이 없어 뺀다
  * @returns {{months: string[], voyagesByMonth: Record<string, object[]>,
  *            groups: Array<{gen, vehicles: Array<{vehicle, rows: Array<{label, attrs, by, total}>}>}>,
  *            grand: Record<string, number>, commissions: Record<string, string[]>, total: number, inTransit: number, arrived: number}}
@@ -307,7 +309,7 @@ export function arrivalSchedule(vehicles, baseMonth, options = {}) {
       const estimated = estimatedArrivalMonth(v);
       if (!estimated) continue;
       const carried = estimated < baseMonth;
-      const month = carried ? baseMonth : estimated;
+      const month = carried ? addMonths(baseMonth, CARRIED_ARRIVAL_AFTER) : estimated;
       if (!inRange(month) || (onlyMonth && month !== onlyMonth)) continue;
       const name = carried ? UNASSIGNED_CARRIED : UNASSIGNED;
       const key = `${month}|${name}`;

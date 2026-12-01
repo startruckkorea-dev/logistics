@@ -11,6 +11,7 @@ import { buildKufri, cellVehicles } from "../data/kufri-source.js";
 import { stageClass } from "../data/columns.js";
 import { num } from "../app/charts.js";
 import { matrixTable, modelBody, itemBody, ROWS, EXPANDABLE } from "./kufri-matrix.js";
+import { openPublish } from "./kufri-publish.js";
 
 // 화면 상태. 다른 화면에 다녀와도 유지한다.
 //   layout: 보기(model = 모델별, item = 항목별), year: 보여 줄 첫 해(그 해와 다음 해), vehicle: 차종 필터("" = 전체), q: 모델 검색,
@@ -284,6 +285,11 @@ function build(root, data) {
           mk("span", { class: "spacer" }),
           mk("span", { class: "muted small" }, loaded ? tx("List 를 읽은 시각 {t}", { t: loaded }) : ""),
           mk("button", { class: "btn sm", type: "button", onclick: () => load(root, true) }, tx("새로 고침")),
+          mk(
+            "button",
+            { class: "btn sm", type: "button", title: tx("마감월의 수치를 Executive KUFRI 에 발행합니다. 월말 마감을 하면 같이 발행됩니다."), onclick: () => openPublish(data.vehicles) },
+            tx("발행")
+          ),
           mk(
             "button",
             {

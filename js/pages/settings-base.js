@@ -27,6 +27,11 @@ const ITEMS = [
   { key: "coverageNormal", label: "재고월수 정상 ≤", help: "이 값 이하면 정상, 넘으면 주의로 표시합니다." },
   { key: "coverageWarn", label: "재고월수 주의 ≤", help: "이 값 이하면 주의, 넘으면 위험으로 표시합니다." },
   { key: "overstockLimit", label: "재고 과잉 알림 상한", help: "연말 재고월수가 이 값을 넘는 모델을 재고 과잉으로 알립니다." },
+  { key: "optimalOhLevel", label: "적정 OH 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
+  { key: "optimalItLevel", label: "적정 In-transit 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
+  { key: "optimalGroupLevel", label: "적정 Group 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
+  { key: "levelToleranceGood", label: "적정 재고월수 허용 폭 (초록)", help: "재고월수가 적정값에서 이 값(개월) 안이면 초록으로 표시합니다." },
+  { key: "levelToleranceWarn", label: "적정 재고월수 허용 폭 (노랑)", help: "적정값에서 이 값(개월) 안이면 노랑, 더 벗어나면 빨강으로 표시합니다. 초록의 값보다 작을 수 없습니다." },
   { key: "defaultLeadMonths", label: "기본 리드타임(월)", help: "Model Master 에 리드타임(월)이 없는 모델에 씁니다(PM ~ 입고). KUFRI 계산에만 적용합니다." },
   {
     key: "salesInit", label: "판매 계획 초기값", help: "Sales 계획 칸을 비워 두었을 때 대신 쓰는 값입니다.",
@@ -46,6 +51,7 @@ const LABELS = { ...Object.fromEntries(ITEMS.map((item) => [item.key, item.label
 
 const ERROR_TEXT = {
   required: "비워 둘 수 없는 칸입니다.",
+  tolerance: "허용 폭은 초록 ≤ 노랑이어야 합니다.",
   number: "0 이상 99 이하의 숫자만 넣을 수 있습니다.",
   lead: "1 이상 24 이하의 정수만 넣을 수 있습니다.",
   choice: "목록에 있는 값만 고를 수 있습니다.",

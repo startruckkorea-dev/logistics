@@ -253,3 +253,214 @@
 .kp-cov.good { background: var(--ok-soft) !important; color: var(--ok); }
 .kp-cov.warn { background: var(--warn-soft) !important; color: var(--warn); }
 .kp-cov.crit { background: var(--danger-soft) !important; color: var(--danger); }
+
+/* ===== Executive KUFRI (발행본 리포트) =====
+   .kp 의 토큰을 같이 쓴다(상자에 kp kr 두 클래스). 색: a = Fixed, b = Factory, c = In-transit, d = OH stock */
+.kr {
+  --kr-a: #c4467a;      --kr-a-tint: #f9e4ec;
+  --kr-b: #c98a12;      --kr-b-tint: #fbefd9;
+  --kr-c: #7d5bb5;      --kr-c-tint: #ece6f6;
+  --kr-d: #2f6fb0;      --kr-d-tint: #e2ebf6;
+  --kr-total: #1f3864;
+  --kr-hot: #d0282e;
+}
+.kr-title {
+  font-size: 18px !important;
+}
+/* 카드: A → B → C → D = Total */
+.kr-cards {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.kr-card {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--soft);
+}
+.kr-card.kr-a { background: var(--kr-a-tint); }
+.kr-card.kr-b { background: var(--kr-b-tint); }
+.kr-card.kr-c { background: var(--kr-c-tint); }
+.kr-card.kr-d { background: var(--kr-d-tint); }
+.kr-card.kr-total { flex: 1.2 1 0; background: var(--kr-total); color: #fff; }
+.kr-card-h {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.kr-card-h .letter {
+  margin-right: 6px;
+}
+.kr-card.kr-a .letter, .kr-card.kr-a .value { color: var(--kr-a); }
+.kr-card.kr-b .letter, .kr-card.kr-b .value { color: var(--kr-b); }
+.kr-card.kr-c .letter, .kr-card.kr-c .value { color: var(--kr-c); }
+.kr-card.kr-d .letter, .kr-card.kr-d .value { color: var(--kr-d); }
+.kr-card-v {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.kr-card .value {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.kr-card .foot {
+  font-size: 12px;
+  opacity: 0.8;
+}
+.kr-badge {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 12px;
+}
+.kr-badge b {
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: #fbdcdc;
+  color: #9c1c1f;
+}
+.kr-total-note {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ff6b6b;
+}
+.kr-sep {
+  align-self: center;
+  font-size: 20px;
+  color: var(--kp-faint);
+}
+/* 표와 요점 */
+.kr-main {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.kr-wrap {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+}
+.kr-key {
+  flex: 0 0 280px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--soft);
+}
+.kr-key h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--kr-total);
+}
+.kr-key ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.kr-key li {
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.kr-key .hot {
+  color: var(--kr-hot);
+}
+.kr-tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+}
+.kr-tbl th,
+.kr-tbl td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--kp-line-soft);
+  white-space: nowrap;
+}
+.kr-tbl thead th {
+  background: var(--kr-total);
+  color: #fff;
+  font-weight: 600;
+  text-align: right;
+  vertical-align: bottom;
+  border-bottom: 4px solid var(--kr-total);
+}
+/* 묶음 머리글: 마감 실적 / 연말 */
+.kr-tbl thead tr.span th {
+  background: var(--kr-d-tint);
+  color: var(--kr-d);
+  text-align: center;
+  border: 1px solid var(--kr-d);
+  border-bottom-width: 1px;
+}
+.kr-tbl thead tr.span th.lbl {
+  background: transparent;
+  border: 0;
+}
+.kr-tbl thead th span {
+  display: block;
+}
+.kr-tbl thead th .sub {
+  font-weight: 500;
+}
+.kr-tbl thead th.kr-a { border-bottom-color: var(--kr-a); }
+.kr-tbl thead th.kr-b { border-bottom-color: var(--kr-b); }
+.kr-tbl thead th.kr-c { border-bottom-color: var(--kr-c); }
+.kr-tbl thead th.kr-d { border-bottom-color: var(--kr-d); }
+.kr-tbl th.lbl,
+.kr-tbl td.lbl {
+  text-align: left;
+}
+.kr-tbl td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kr-tbl td.sum {
+  font-weight: 600;
+  background: var(--soft);
+}
+/* 눈여겨볼 열(OH level · YE Grp)의 빨간 점선 상자 */
+.kr-tbl th.box,
+.kr-tbl td.box {
+  border-left: 2px dashed var(--kr-hot);
+  border-right: 2px dashed var(--kr-hot);
+}
+.kr-tbl thead th.box {
+  border-top: 2px dashed var(--kr-hot);
+}
+.kr-tbl tbody tr:last-child td.box {
+  border-bottom: 2px dashed var(--kr-hot);
+}
+.kr-tbl tr.grand td {
+  font-weight: 700;
+  background: var(--kp-grp-tint);
+}
+.kr-tbl tr.section td {
+  font-weight: 600;
+  background: var(--soft);
+}
+.kr-tbl .faint {
+  color: var(--kp-faint);
+}
+.kr-notes {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+@media (max-width: 1100px) {
+  .kr-cards, .kr-main { flex-wrap: wrap; }
+  .kr-sep { display: none; }
+  .kr-card { flex-basis: 45%; }
+}
+.kr-key ul.criteria {
+  margin-bottom: 14px;
+  font-style: italic;
+}
+.kr-key ul.criteria li {
+  margin-bottom: 3px;
+  font-size: 12.5px;
+}
+.kr-key ul.criteria .val {
+  float: right;
+  font-style: normal;
+}

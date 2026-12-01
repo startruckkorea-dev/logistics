@@ -5,7 +5,8 @@
 // 값만 그린다. 계산은 domain/kufri.js, 화면의 조건(연도 · 차종 · 검색 · 보기)은 kufri.js 가 정한다.
 import { mk } from "../lib/dom.js";
 import { tx } from "../app/i18n.js";
-import { coverageLevel } from "../domain/kufri.js";
+import { stockLevelGrade } from "../domain/kufri.js";
+import { salesWindow } from "../domain/kufri-report.js";
 import { num } from "../app/charts.js";
 
 // 행 정의. key = 계산 결과의 배열 이름, cls = 행 색(css/kufri.css), flow = 연간 열에 합계를 낸다(아니면 연말 값),
@@ -27,9 +28,9 @@ export const ROWS = [
     id: "it", cls: "it", label: "In Transit (월말)", key: "it", drill: true,
     subs: [["itActual", "실적 (Invoice)", "actual"], ["itCalcAssigned", "산출 · 선박 배정", "assigned"], ["itCalcOpen", "산출 · 미배정", "open"], ["itCalcCarried", "산출 · 미배정 이월", "carried"], ["itCalcPlan", "산출 · 계획"]],
   },
-  { id: "cover", cls: "cov", label: "재고월수 OH", key: "cover", cover: true },
-  { id: "coverIT", cls: "cov", label: "재고월수 In Transit", key: "coverIT", cover: true },
-  { id: "coverAll", cls: "cov", label: "전체 재고월수", key: "coverAll", cover: true },
+  { id: "cover", cls: "cov", label: "재고월수 OH", key: "cover", cover: "oh" },
+  { id: "coverIT", cls: "cov", label: "재고월수 In Transit", key: "coverIT", cover: "it" },
+  { id: "coverAll", cls: "cov", label: "전체 재고월수", key: "coverAll", cover: "group" },
 ];
 
 /** 펼침 행이 있는 행의 id */
@@ -47,7 +48,7 @@ export function modelBody(card, open) {
     meta: card.meta,
     total: Boolean(card.total),
     lines: ROWS.flatMap((row) => [
-      { row, values: card.result[row.key], group: card.key, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
+      { row, values: card.result[row.key], sales: card.result.sales, group: card.key, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
       ...(row.subs && open[row.id]
         ? row.subs.map(([key, label, part]) => ({ row, values: card.result[key], sub: key, label, part, group: card.key }))
         : []),
@@ -69,7 +70,7 @@ export function itemBody(row, entries, open) {
     total: true,
     lines: entries.flatMap((entry) => [
       {
-        row, values: entry.result[row.key], group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true, hint: entry.hint,
+        row, values: entry.result[row.key], sales: entry.result.sales, group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true, hint: entry.hint,
         toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) },
       },
       ...(row.subs && open[row.id]
@@ -84,7 +85,7 @@ export function itemBody(row, entries, open) {
  * @param {object} options
  * @param {string[]} options.months 보여 줄 달(연도 탭으로 고른 두 해)
  * @param {object[]} options.bodies 보여 줄 묶음(modelBody · itemBody 의 결과, 위에서부터)
- * @param {{coverageMin, coverageNormal, coverageWarn}} options.limits 재고월수 등급의 기준값
+ * @param {object} options.limits 재고월수 등급의 기준값(stockLevelGrade 의 limits)
  * @param {Set<string>} options.collapsed 접은 묶음의 key
  * @returns {HTMLElement} 표가 든 상자(.kp-wrap)
  */
@@ -129,24 +130,32 @@ export function matrixTable(model, options) {
     )
   );
 
-  const coverNode = (value) =>
-    value == null ? mk("span", { class: "faint" }, "—") : mk("span", { class: `kp-cov ${coverageLevel(value, limits)}` }, value.toFixed(1));
+  // kind = 재고월수의 종류(행의 cover 값). 종류마다 적정 재고월수가 다르다
+  const coverNode = (value, kind) =>
+    value == null ? mk("span", { class: "faint" }, "—") : mk("span", { class: `kp-cov ${stockLevelGrade(value, kind, limits)}` }, value.toFixed(1));
   const valueNode = (value) => (value ? num(value) : mk("span", { class: "faint" }, "·"));
 
-  // 값 줄 하나. line.values = 표 전체 달의 배열
+  // 재고월수 칸의 풍선 도움말: 나누는 판매(그 달까지 최근 3개월의 Sales — 당월부터는 계획 값)와 평균
+  const coverTip = (sales, month) => {
+    const window = salesWindow(model.months, sales, month);
+    const parts = window.months.map((m, i) => `${tx("{m}월", { m: Number(m.slice(5)) })} ${num(window.values[i])} (${m < model.current ? tx("실적") : tx("계획")})`);
+    return `Sales ${parts.join(" · ")} · ${tx("평균")} ${window.average.toFixed(1)}`;
+  };
+
+  // 값 줄 하나. line.values = 표 전체 달의 배열. line.sales = 재고월수 줄의 풍선 도움말에 쓰는 Sales
   const dataRow = (line) => {
     const { row, values } = line;
     const key = line.sub ?? row.key;
     const cells = columns.map((column) => {
       if (!column.month) {
         const picked = column.months.map((month) => values[indexOf[month]]);
-        if (row.cover) return mk("td", { class: "yr" }, coverNode(picked[picked.length - 1]));
+        if (row.cover) return mk("td", { class: "yr" }, coverNode(picked[picked.length - 1], row.cover));
         const value = row.flow ? picked.reduce((a, b) => a + (b || 0), 0) : picked[picked.length - 1];
         return mk("td", { class: `yr${value < 0 ? " neg" : ""}` }, valueNode(value));
       }
       const month = column.month;
       const value = values[indexOf[month]];
-      if (row.cover) return mk("td", { class: monthClass(month) }, coverNode(value));
+      if (row.cover) return mk("td", { class: monthClass(month), title: line.sales ? coverTip(line.sales, month) : null }, coverNode(value, row.cover));
       // 계획 값이 들어가는 칸: Sales 는 당월부터, Production 의 계획 행은 계획 구간
       const planned = (row.id === "sales" && key !== "salesPast" && month >= model.current) || (key === "prodPlan" && month >= model.planFrom);
       // 참고로만 보여 주는 칸: 계획 구간의 Changeable

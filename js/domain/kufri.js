@@ -264,7 +264,8 @@ export function computeModel(input) {
   };
 }
 
-const SUM_KEYS = [
+/** 월별 배열로 된 결과의 이름(합계를 내거나 결과를 저장할 때 쓴다). 재고월수는 이 값들로 다시 계산한다 */
+export const SUM_KEYS = [
   "prodActual", "prodFixed", "prodChangeable", "prodPlan", "prodPlanLeft", "prod",
   "invoice", "arrActual", "arrCalc", "arr", "salesActual", "salesPast", "salesPlanned", "sales", "ohActual", "ohCalc", "oh", "itActual", "itCalc", "it",
   ...Object.values(CALC_GROUPS).flatMap((suffix) => [`arrCalc${suffix}`, `itCalc${suffix}`]),
@@ -298,4 +299,31 @@ export function coverageLevel(value, limits) {
   if (value == null) return "none";
   if (value < 0 || value < limits.coverageMin || value > limits.coverageWarn) return "crit";
   return value > limits.coverageNormal ? "warn" : "good";
+}
+
+// 재고월수의 종류 → 그 종류의 적정 재고월수(기준값의 이름)
+const OPTIMAL_KEY = { oh: "optimalOhLevel", it: "optimalItLevel", group: "optimalGroupLevel" };
+
+/**
+ * 재고월수의 등급 — 종류(OH · In Transit · Group)마다 적정 재고월수에서 얼마나 벗어났는지로 정한다.
+ * 실시간 KUFRI 표와 Executive KUFRI 가 같이 쓴다.
+ * @param {number|null} value
+ * @param {"oh"|"it"|"group"} kind
+ * @param {object} limits 기준값: optimalOhLevel · optimalItLevel · optimalGroupLevel(적정 재고월수),
+ *   levelToleranceGood · levelToleranceWarn(적정에서 벗어나도 되는 폭, 개월), 그리고 coverageLevel 의 세 값
+ * @returns {"none"|"good"|"warn"|"crit"}
+ *   적정 ± levelToleranceGood 안 = good, 적정 ± levelToleranceWarn 안 = warn, 그 밖과 음수 = crit, 값 없음 = none.
+ *   그 종류의 적정값이나 허용 폭이 기준값에 없으면 coverageLevel 의 규칙(하한 · 정상 · 주의)으로 정한다
+ */
+export function stockLevelGrade(value, kind, limits) {
+  if (value == null) return "none";
+  const optimal = limits?.[OPTIMAL_KEY[kind]];
+  const good = limits?.levelToleranceGood;
+  const warn = limits?.levelToleranceWarn;
+  if (![optimal, good, warn].every((x) => typeof x === "number" && Number.isFinite(x))) return coverageLevel(value, limits ?? {});
+  if (value < 0) return "crit";
+  // 소수 계산의 오차로 경계의 값이 밀려나지 않게 한다
+  const gap = Math.round(Math.abs(value - optimal) * 1e6) / 1e6;
+  if (gap <= good) return "good";
+  return gap <= warn ? "warn" : "crit";
 }

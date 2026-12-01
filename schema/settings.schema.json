@@ -48,6 +48,26 @@
       "maximum": 99,
       "description": "재고 과잉 알림 상한(연말 재고월수)."
     },
+    "optimalOhLevel": {
+      "anyOf": [{ "type": "number", "minimum": 0, "maximum": 99 }, { "const": "" }],
+      "description": "적정 OH 재고월수. 재고월수 칸의 색 기준이고 Executive KUFRI 의 Stock level criteria 에 적는다. 없거나 빈 글이면 표시하지 않는다."
+    },
+    "optimalItLevel": {
+      "anyOf": [{ "type": "number", "minimum": 0, "maximum": 99 }, { "const": "" }],
+      "description": "적정 In-transit 재고월수. 재고월수 칸의 색 기준이고 Executive KUFRI 의 Stock level criteria 에 적는다. 없거나 빈 글이면 표시하지 않는다."
+    },
+    "optimalGroupLevel": {
+      "anyOf": [{ "type": "number", "minimum": 0, "maximum": 99 }, { "const": "" }],
+      "description": "적정 Group 재고월수(In-transit + OH). 재고월수 칸의 색 기준이고 Executive KUFRI 의 Stock level criteria 에 적는다. 없거나 빈 글이면 표시하지 않는다."
+    },
+    "levelToleranceGood": {
+      "anyOf": [{ "type": "number", "minimum": 0, "maximum": 99 }, { "const": "" }],
+      "description": "재고월수가 적정 재고월수에서 이 값(개월) 안이면 초록으로 표시한다. 없거나 빈 글이면 coverageMin · coverageNormal · coverageWarn 으로 색을 정한다."
+    },
+    "levelToleranceWarn": {
+      "anyOf": [{ "type": "number", "minimum": 0, "maximum": 99 }, { "const": "" }],
+      "description": "적정 재고월수에서 이 값(개월) 안이면 노랑, 더 벗어나면 빨강. levelToleranceGood 이상이어야 한다."
+    },
     "defaultLeadMonths": {
       "type": "integer",
       "minimum": 1,

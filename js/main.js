@@ -1,11 +1,12 @@
 // 앱 시작 — 로그인 상태를 확인하고 화면 틀을 띄운다.
-import { ENV, ENV_NAME } from "./lib/config.js";
+import { ENV, ENV_NAME, SHAREPOINT } from "./lib/config.js";
+import { listFolder } from "./lib/sharepoint.js";
 import { initAuth, login, logout } from "./lib/auth.js";
 import { mk } from "./lib/dom.js";
 import { state } from "./app/state.js";
 import { tx } from "./app/i18n.js";
 import { initUi } from "./app/ui.js";
-import { registerPage, startRouter, route } from "./app/router.js";
+import { registerPage, startRouter, route, hideMenu } from "./app/router.js";
 import { adminPage } from "./pages/admin.js";
 import { logisticsPage } from "./pages/logistics.js";
 import { dashboardPage } from "./pages/dashboard.js";
@@ -13,6 +14,7 @@ import { shippingPage } from "./pages/shipping.js";
 import { stockPage } from "./pages/stock.js";
 import { settingsPage } from "./pages/settings.js";
 import { kufriPage } from "./pages/kufri.js";
+import { kufriReportPage } from "./pages/kufri-report.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -73,8 +75,14 @@ async function main() {
   registerPage("stock", stockPage);
   registerPage("settings", settingsPage);
   registerPage("kufri", kufriPage);
+  registerPage("kufri-report", kufriReportPage);
   registerPage("admin", adminPage);
   startRouter();
+  // 실시간 KUFRI 는 실무진(Modify 폴더를 읽을 수 있는 사람)에게만 메뉴를 보인다. 그 밖의 사용자는 발행본(Executive KUFRI)을 본다.
+  // 권한이 없다는 응답일 때만 숨긴다(통신 오류로는 숨기지 않는다)
+  listFolder(SHAREPOINT.folders.modify).catch((err) => {
+    if (err?.status === 403 || err?.status === 404) hideMenu("kufri");
+  });
 }
 
 main();

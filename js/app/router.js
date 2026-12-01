@@ -10,6 +10,7 @@ const MENU = [
   ["shipping", "선적 · 입항"],
   ["stock", "재고현황"],
   ["kufri", "KUFRI 생산판매계획"],
+  ["kufri-report", "Executive KUFRI"],
   ["settings", "마스터 · 설정"],
   ["admin", "관리"],
 ];
@@ -17,6 +18,15 @@ const DEFAULT_PAGE = "dashboard";
 
 // 화면 id → { render(root, params) }
 const pages = new Map();
+// 메뉴에서 뺀 화면. 편의로 숨길 뿐이고 주소로는 열린다(접근 제어는 SharePoint 권한이 한다)
+const hidden = new Set();
+
+/** 화면을 상단 메뉴에서 뺀다 */
+export function hideMenu(id) {
+  hidden.add(id);
+  const nav = document.getElementById("nav");
+  if (nav?.children.length) renderNav(parseHash().page);
+}
 
 /** 화면을 등록한다. render 는 root 를 비운 상태로 받아 화면을 그린다. */
 export function registerPage(id, page) {
@@ -31,7 +41,7 @@ function parseHash() {
 
 function renderNav(current) {
   document.getElementById("nav").replaceChildren(
-    ...MENU.map(([id, label]) =>
+    ...MENU.filter(([id]) => !hidden.has(id)).map(([id, label]) =>
       mk("a", { href: `#/${id}`, class: id === current ? "active" : null }, tx(label))
     )
   );

@@ -3,6 +3,7 @@
 //   그 달의 마감으로 저장하고 재고현황의 월말 마감 탭으로 간다.
 // 판매된 차량은 마감하기 전에 편집 기능으로 Sales Month 를 넣어 둔다(넣으면 Sold 로 바뀐다 — js/data/store.js).
 // 이미 마감한 달을 다시 마감하면 덮어쓴다.
+// 재고 마감에 이어 KUFRI 도 같이 발행한다(kufri-publish.js) — 같은 순간의 차량 데이터로 두 결과가 맞게.
 import { mk } from "../lib/dom.js";
 import { ENV } from "../lib/config.js";
 import { tx } from "../app/i18n.js";
@@ -12,6 +13,7 @@ import { addMonths, monthOf } from "../domain/dates.js";
 import {
   closingTargets, saveClosing, listClosings, loadClosing, closingFileNames, closingFolders,
 } from "../data/closing-store.js";
+import { prepareReport, publishNotes, publishReport } from "./kufri-publish.js";
 
 const num = (n) => Number(n).toLocaleString("ko-KR");
 
@@ -37,6 +39,9 @@ export function openClosing(vehicles, hooks) {
 
   // 고른 달에 따라 바뀌는 안내: 이미 마감한 달인지, 쓰는 파일 이름
   const about = mk("div");
+  // KUFRI 발행 안내. 고른 달의 발행 내용을 계산해 두었다가 마감할 때 저장한다
+  const kufri = mk("div");
+  let prepared = null;
   let turn = 0;
   const describe = async () => {
     const mine = ++turn;
@@ -48,6 +53,18 @@ export function openClosing(vehicles, hooks) {
       mk("p", { class: "muted small" }, `${tx("저장 폴더")}: ${closingFolders(month).join(" → ")}`)
     );
     about.replaceChildren(files);
+    prepared = null;
+    kufri.replaceChildren(mk("p", { class: "muted small" }, tx("발행할 내용을 계산하는 중...")));
+    prepareReport(vehicles, month)
+      .then((next) => {
+        if (mine !== turn) return;
+        prepared = next;
+        kufri.replaceChildren(...publishNotes(month, next));
+      })
+      .catch((err) => {
+        console.error(err);
+        if (mine === turn) kufri.replaceChildren(mk("p", { class: "error small" }, `${tx("KUFRI 는 발행하지 않습니다.")} ${tx("발행할 내용을 만들지 못했습니다.")} ${err.status ?? ""}`.trim()));
+      });
     let before = null;
     let unknown = false;
     try {
@@ -92,6 +109,7 @@ export function openClosing(vehicles, hooks) {
         tx("지금 Current Status 가 Bonded Stock · OH Stock 인 차량을 이 달의 마감으로 저장합니다. 판매된 차량은 먼저 Sales Month 를 입력해 두세요(입력하면 Sold 로 바뀝니다).")
       ),
       about,
+      kufri,
     ],
     [
       mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("취소")),
@@ -102,8 +120,10 @@ export function openClosing(vehicles, hooks) {
           type: "button",
           onclick: () => {
             const month = select.value;
+            // 아직 계산이 끝나지 않았으면 KUFRI 는 발행하지 않는다(KUFRI 화면에서 따로 발행할 수 있다)
+            const report = prepared?.report?.month === month ? prepared.report : null;
             closeModal();
-            run(vehicles, month, hooks);
+            run(vehicles, month, hooks, report);
           },
         },
         tx("마감하기")
@@ -113,7 +133,7 @@ export function openClosing(vehicles, hooks) {
   describe();
 }
 
-async function run(vehicles, month, hooks) {
+async function run(vehicles, month, hooks, report) {
   if (running) return;
   running = true;
   hooks.busy(true);
@@ -131,6 +151,9 @@ async function run(vehicles, month, hooks) {
       return;
     }
     toast(tx("{m} 월말 마감 완료", { m: month }), tx("마감 대상 {n}대", { n: num(result.count) }));
+    // 재고 마감이 끝났으면 KUFRI 를 발행한다. 실패해도 재고 마감은 그대로 남는다(KUFRI 화면에서 다시 발행한다)
+    if (report) await publishReport(report);
+    else toast(tx("KUFRI 는 발행하지 않았습니다"), tx("KUFRI 화면의 '발행'에서 발행하세요."));
     window.location.hash = `#/stock?view=closing&m=${month}`;
   } catch (err) {
     console.error(err);

@@ -311,7 +311,9 @@
   font-size: 12px;
   opacity: 0.8;
 }
+/* 재고월수 배지는 카드의 오른쪽에 둔다 */
 .kr-badge {
+  margin-left: auto;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -322,6 +324,9 @@
   border-radius: 6px;
   background: #fbdcdc;
   color: #9c1c1f;
+}
+.kr-total-note span {
+  display: block;
 }
 .kr-total-note {
   font-size: 12.5px;
@@ -349,6 +354,10 @@
   border-radius: 10px;
   padding: 14px 16px;
   background: var(--soft);
+}
+/* 요점은 기준 아래에서 한 줄 띄운다 */
+.kr-key ul.criteria + h3 {
+  margin-top: 30px;
 }
 .kr-key h3 {
   margin: 0 0 8px;

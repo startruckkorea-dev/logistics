@@ -12,9 +12,6 @@ export const PLAN_MONTHS = [12, 24, 36, 48];
 
 // 값 하나짜리 항목과 그 형식
 const SCALARS = {
-  coverageMin: "decimal",
-  coverageNormal: "decimal",
-  coverageWarn: "decimal",
   overstockLimit: "decimal",
   optimalOhLevel: "decimal",
   optimalItLevel: "decimal",
@@ -29,8 +26,8 @@ const SCALARS = {
 };
 // 비워 둘 수 있는 항목(파일에 없어도 된다)
 // optimal…Level: 적정 재고월수(OH · In-transit · Group), levelTolerance…: 적정에서 벗어나도 되는 폭(개월).
-// 재고월수 칸의 색을 정한다(domain/kufri.js 의 stockLevelGrade). 비어 있으면 하한 · 정상 · 주의 값으로 정한다
-const OPTIONAL = ["invoiceFromShippingUntil", "optimalOhLevel", "optimalItLevel", "optimalGroupLevel", "levelToleranceGood", "levelToleranceWarn"];
+// 재고월수 칸의 색을 정한다(domain/kufri.js 의 stockLevelGrade)
+const OPTIONAL = ["invoiceFromShippingUntil"];
 /** 값 하나짜리 항목의 이름(화면에 놓는 순서) */
 export const SCALAR_KEYS = Object.keys(SCALARS);
 /** 표로 두는 항목(키 → 값). optimusSubcat: Sub cat 번호 → Optimus 분류(optimusGroups 의 이름). 표에 없는 번호는 미분류다 */
@@ -86,7 +83,7 @@ export function parseSetting(key, raw) {
  * 기준값 전체를 검사한다. 저장하기 전에 부른다.
  * @param {object} data
  * @returns {Array<{key: string, error: string}>} 문제가 없으면 빈 목록.
- *   error: parseSetting 의 값, "order"(재고월수 하한 < 정상 ≤ 주의가 아니다), "tolerance"(허용 폭이 초록 ≤ 노랑이 아니다), "groups"(분류 목록이 형식에 맞지 않는다),
+ *   error: parseSetting 의 값, "tolerance"(허용 폭이 초록 ≤ 노랑이 아니다), "groups"(분류 목록이 형식에 맞지 않는다),
  *   "map"(표의 번호가 두 자리 숫자가 아니거나 분류가 목록에 없다)
  */
 export function checkSettings(data) {
@@ -97,9 +94,6 @@ export function checkSettings(data) {
     // 숫자 항목에 글로 적힌 숫자가 들어 있으면 형식 오류다
     const wrongType = !parsed.error && typeof parsed.value !== typeof data[key];
     if (parsed.error || wrongType) errors.push({ key, error: parsed.error ?? "number" });
-  }
-  if (!errors.length && !(data.coverageMin < data.coverageNormal && data.coverageNormal <= data.coverageWarn)) {
-    errors.push({ key: "coverageNormal", error: "order" });
   }
   // 허용 폭: 초록 ≤ 노랑
   const tolerances = [data?.levelToleranceGood, data?.levelToleranceWarn];

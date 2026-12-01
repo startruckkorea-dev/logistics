@@ -14,7 +14,7 @@ import { buildKufri } from "./kufri-source.js";
 
 const SCHEMA_VERSION = 1;
 // 발행본에 같이 남기는 기준값(재고월수 칸의 색과 Stock level criteria 에 쓴다)
-const LIMIT_KEYS = ["coverageMin", "coverageNormal", "coverageWarn", "optimalOhLevel", "optimalItLevel", "optimalGroupLevel", "levelToleranceGood", "levelToleranceWarn"];
+const LIMIT_KEYS = ["optimalOhLevel", "optimalItLevel", "optimalGroupLevel", "levelToleranceGood", "levelToleranceWarn"];
 const SUBFOLDER = "KUFRI Report";
 const YEAR_PATTERN = /^\d{4}$/;
 const FILE_PATTERN = new RegExp(`^kufri-report\\.${ENV_NAME}\\.(\\d{4}-\\d{2})-closing\\.r(\\d+)\\.json$`);
@@ -160,7 +160,7 @@ export function buildReport({ vehicles, models, settings, month, publishedAt }) 
     month,
     publishedAt,
     baseDate,
-    // 발행할 때의 재고월수 등급 기준(적정 재고월수와 허용 폭, 하한 · 정상 · 주의). 기준값에서 비워 둔 것은 null
+    // 발행할 때의 재고월수 등급 기준(적정 재고월수와 허용 폭)
     limits: Object.fromEntries(LIMIT_KEYS.map((key) => [key, typeof settings[key] === "number" ? settings[key] : null])),
     months: model.months,
     current: model.current,

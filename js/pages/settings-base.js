@@ -23,9 +23,6 @@ const SALES_INIT_LABEL = { avg6: "최근 6개월 실적 평균", avg3: "최근 3
 
 // 값 하나짜리 항목. choices 가 있으면 고르는 칸, month 면 월 입력칸, 그 밖에는 숫자 입력칸
 const ITEMS = [
-  { key: "coverageMin", label: "재고월수 하한", help: "재고월수가 이 값보다 작으면 위험으로 표시합니다. 음수도 위험입니다." },
-  { key: "coverageNormal", label: "재고월수 정상 ≤", help: "이 값 이하면 정상, 넘으면 주의로 표시합니다." },
-  { key: "coverageWarn", label: "재고월수 주의 ≤", help: "이 값 이하면 주의, 넘으면 위험으로 표시합니다." },
   { key: "overstockLimit", label: "재고 과잉 알림 상한", help: "연말 재고월수가 이 값을 넘는 모델을 재고 과잉으로 알립니다." },
   { key: "optimalOhLevel", label: "적정 OH 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
   { key: "optimalItLevel", label: "적정 In-transit 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
@@ -56,7 +53,6 @@ const ERROR_TEXT = {
   lead: "1 이상 24 이하의 정수만 넣을 수 있습니다.",
   choice: "목록에 있는 값만 고를 수 있습니다.",
   month: "월(YYYY-MM)을 입력하세요.",
-  order: "재고월수는 하한 < 정상 ≤ 주의 순서여야 합니다.",
   map: "분류표의 값이 형식에 맞지 않습니다.",
   groups: "분류 목록이 형식에 맞지 않습니다.",
 };

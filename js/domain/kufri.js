@@ -289,18 +289,6 @@ export function computeTotals(results, count) {
   return total;
 }
 
-/**
- * 재고월수의 등급.
- * @param {number|null} value
- * @param {{coverageMin: number, coverageNormal: number, coverageWarn: number}} limits 기준값
- * @returns {"none"|"good"|"warn"|"crit"} 음수 · 하한 미만 · 주의 초과 = crit, 정상 초과 = warn, 그 밖 = good, 값 없음 = none
- */
-export function coverageLevel(value, limits) {
-  if (value == null) return "none";
-  if (value < 0 || value < limits.coverageMin || value > limits.coverageWarn) return "crit";
-  return value > limits.coverageNormal ? "warn" : "good";
-}
-
 // 재고월수의 종류 → 그 종류의 적정 재고월수(기준값의 이름)
 const OPTIMAL_KEY = { oh: "optimalOhLevel", it: "optimalItLevel", group: "optimalGroupLevel" };
 
@@ -310,17 +298,17 @@ const OPTIMAL_KEY = { oh: "optimalOhLevel", it: "optimalItLevel", group: "optima
  * @param {number|null} value
  * @param {"oh"|"it"|"group"} kind
  * @param {object} limits 기준값: optimalOhLevel · optimalItLevel · optimalGroupLevel(적정 재고월수),
- *   levelToleranceGood · levelToleranceWarn(적정에서 벗어나도 되는 폭, 개월), 그리고 coverageLevel 의 세 값
+ *   levelToleranceGood · levelToleranceWarn(적정에서 벗어나도 되는 폭, 개월)
  * @returns {"none"|"good"|"warn"|"crit"}
  *   적정 ± levelToleranceGood 안 = good, 적정 ± levelToleranceWarn 안 = warn, 그 밖과 음수 = crit, 값 없음 = none.
- *   그 종류의 적정값이나 허용 폭이 기준값에 없으면 coverageLevel 의 규칙(하한 · 정상 · 주의)으로 정한다
+ *   그 종류의 적정값이나 허용 폭이 없으면(예전 발행본) none
  */
 export function stockLevelGrade(value, kind, limits) {
   if (value == null) return "none";
   const optimal = limits?.[OPTIMAL_KEY[kind]];
   const good = limits?.levelToleranceGood;
   const warn = limits?.levelToleranceWarn;
-  if (![optimal, good, warn].every((x) => typeof x === "number" && Number.isFinite(x))) return coverageLevel(value, limits ?? {});
+  if (![optimal, good, warn].every((x) => typeof x === "number" && Number.isFinite(x))) return "none";
   if (value < 0) return "crit";
   // 소수 계산의 오차로 경계의 값이 밀려나지 않게 한다
   const gap = Math.round(Math.abs(value - optimal) * 1e6) / 1e6;

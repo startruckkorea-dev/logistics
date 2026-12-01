@@ -11,8 +11,9 @@ import { pipelineTable } from "../domain/kufri-report.js";
 import { addMonths } from "../domain/dates.js";
 import { listReports, loadReport } from "../data/kufri-report-store.js";
 
-// 화면 상태. 다른 화면에 다녀와도 유지한다. month · revision 이 비어 있으면 가장 최근 것
-const view = { tab: "pipeline", month: "", revision: 0 };
+// 화면 상태. 다른 화면에 다녀와도 유지한다. month · revision 이 비어 있으면 가장 최근 것.
+// latest = 그 달에서 마지막으로 본 최신 번호. 그 뒤에 새 발행본이 생기면 고른 번호를 버리고 새 것을 보여 준다
+const view = { tab: "pipeline", month: "", revision: 0, latest: 0 };
 
 const TABS = [
   ["pipeline", "Stock Pipeline"],
@@ -73,7 +74,7 @@ function cards(report, total) {
       `Total pipeline of ${m}`,
       total.total,
       "A + B + C + D",
-      mk("span", { class: "kr-total-note", title: windowTip(total.window) }, `${fixed1(total.totalLevel)} months stock / avg. sales ${fixed1(total.window.average)} units`)
+      mk("span", { class: "kr-total-note", title: windowTip(total.window) }, mk("span", null, `${fixed1(total.totalLevel)} months stock`), mk("span", null, `avg. sales ${fixed1(total.window.average)} units`))
     )
   );
 }
@@ -231,7 +232,9 @@ async function load(root, refresh) {
     }
     const picked = list.find((item) => item.month === view.month) ?? list[0];
     view.month = picked.month;
-    if (!picked.revisions.includes(view.revision)) view.revision = picked.revisions[0];
+    // 앞의 발행본을 골라 보던 중이라도, 그사이 다시 발행했으면 새 발행본을 보여 준다
+    if (!picked.revisions.includes(view.revision) || picked.revisions[0] !== view.latest) view.revision = picked.revisions[0];
+    view.latest = picked.revisions[0];
     report = await loadReport(view.month, view.revision);
     if (!root.isConnected) return;
   } catch (err) {

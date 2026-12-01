@@ -6,7 +6,7 @@ import { STATUS } from "../domain/status.js";
 import { monthOf } from "../domain/dates.js";
 import { COLUMNS, GROUPS, sourceBadge, stageClass } from "../data/columns.js";
 import { INPUT_FIELDS, changedFields, saveVehicleInputs, loadVehicleHistory, inputBlock } from "../data/store.js";
-import { estimatedArrivalMonth } from "../data/derive.js";
+import { estimatedArrivalMonth, leadMonthsOf } from "../data/derive.js";
 import { createInput, labelOf, invalidMessage } from "./input-controls.js";
 
 const isEmpty = (v) => v == null || v === "";
@@ -56,15 +56,31 @@ function card(title, ...children) {
   return mk("div", { class: "card" }, mk("div", { class: "card-h" }, mk("h2", null, title)), children);
 }
 
-// 기본 그룹은 "Vehicle : Tractor" 형식의 5줄로 보여준다.
-function basicCard(v) {
-  // 연식은 이 줄에서만 "MY26" 형식으로 보여준다. 데이터와 그리드는 "26" 그대로다.
+// 모델을 한 줄로 쓴 글. 머리글 둘째 줄과 "기본" 카드의 Model 줄이 같이 쓴다.
+// 연식은 이 글에서만 "MY26" 형식으로 보여준다. 데이터와 그리드는 "26" 그대로다.
+function modelText(v) {
   const modelYear = isEmpty(v.model_year) ? "" : `MY${v.model_year}`;
-  const model = [modelYear, v.model, v.type, v.axle, v.cab, v.cab_gen, v.pto, v.wheelbase, v.emission]
+  return [modelYear, v.model, v.type, v.axle, v.cab, v.cab_gen, v.pto, v.wheelbase, v.emission]
     .filter((x) => !isEmpty(x))
     .join(" ");
+}
+
+// 머리글의 리드타임(월) 배지. Model Master 에 값이 없는 모델은 계산에 쓰는 기본 리드타임을 보여 주고 기본값임을 알린다
+function leadBadge(v) {
+  const fallback = !Number(v.lead_months);
+  const tips = [tx("PM ~ 입항. 추정 입항월 = PM + 리드타임(월)")];
+  if (fallback) tips.push(tx("Model Master 에 값이 없어 기준값의 기본 리드타임을 씁니다"));
+  return mk(
+    "span",
+    { class: "pill neutral", title: tips.join(" · ") },
+    tx("리드타임 {n}개월", { n: leadMonthsOf(v) }) + (fallback ? ` (${tx("기본값")})` : "")
+  );
+}
+
+// 기본 그룹은 "Vehicle : Tractor" 형식의 5줄로 보여준다.
+function basicCard(v) {
   const lines = [
-    ["Model", model],
+    ["Model", modelText(v)],
     ["Vehicle", v.vehicle],
     ["BM", v.bm],
     ["VIN No", v.vin_no],
@@ -320,11 +336,11 @@ export function openVehicle(v, options = {}) {
   const head = mk(
     "div",
     null,
-    mk("h2", null, v.commission_no, " ", mk("span", { class: `pill ${stageClass(v.current_status)}` }, v.current_status)),
+    mk("h2", null, v.commission_no, " ", mk("span", { class: `pill ${stageClass(v.current_status)}` }, v.current_status), " ", leadBadge(v)),
     mk(
       "div",
       { class: "meta" },
-      [v.model_classification, v.vehicle, `VIN ${isEmpty(v.vin_no) ? tx("미부여") : v.vin_no}`]
+      [modelText(v), v.vehicle, `VIN ${isEmpty(v.vin_no) ? tx("미부여") : v.vin_no}`]
         .filter((x) => !isEmpty(x))
         .join(" · ")
     ),

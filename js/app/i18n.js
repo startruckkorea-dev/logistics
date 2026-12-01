@@ -74,6 +74,9 @@ const DICTIONARY = {
   // 차량 상세
   "마일스톤 타임라인": "Milestone Timeline",
   "미부여": "not assigned",
+  "기본값": "default",
+  "PM ~ 입항. 추정 입항월 = PM + 리드타임(월)": "PM to port arrival. Estimated arrival month = PM + lead time (months)",
+  "Model Master 에 값이 없어 기준값의 기본 리드타임을 씁니다": "No value in Model Master, so the default lead time from Base Values is used",
   "기본": "Basic",
   "메모": "Memo",
   "일정": "Schedule",

@@ -23,13 +23,13 @@ const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponen
 
 const NOTE_LABEL = {
   prod: { actual: "실적", fixed: "확정", changeable: "Changeable" },
-  arr: { actual: "실제 도착 정보", calc: "생산 + 리드타임 산출" },
-  it: { actual: "실적 (Invoice)", calc: "산출" },
+  arr: { actual: "실제 도착 정보", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
+  it: { actual: "실적 (Invoice)", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
 };
 
 // 칸의 차량 목록 창
-function openCell(model, group, rowId, month) {
-  const items = cellVehicles(group, rowId, month, model.planFrom, model.current);
+function openCell(model, group, rowId, month, part) {
+  const items = cellVehicles(group, rowId, month, model.planFrom, model.current, part);
   const row = ROWS.find((r) => r.id === rowId);
   const vehicles = items.map((item) => item.v);
   const copy = mk("button", { class: "btn", type: "button" }, tx("Commission No 복사"));
@@ -43,7 +43,7 @@ function openCell(model, group, rowId, month) {
     }
   });
   openModal(
-    `${group.label} · ${row.label.split(" (")[0]} · ${month}`,
+    `${group.label} · ${row.label.split(" (")[0]}${part ? ` · ${tx(NOTE_LABEL[rowId][part])}` : ""} · ${month}`,
     [
       mk("p", { class: "muted small" }, tx("{n}대", { n: num(items.length) })),
       mk(
@@ -148,7 +148,9 @@ function legend() {
       null,
       mk("li", null, tx("Production 은 PM 월 기준입니다. 실적 = In Production 이후 상태, 확정 = Ordered(Fixed), Changeable = Ordered(Changeable). Ordered(Dummy) · Cancelled · Rejected 와 PM 이 없는 차량은 세지 않습니다.")),
       mk("li", null, tx("Production 합계: 다음 달까지 = 실적 + 확정 + Changeable, 다다음 달부터 = 실적 + 확정 + 계획. 다다음 달부터의 Changeable 은 계획 값에 포함된 수량이라 참고로만 보여 줍니다.")),
-      mk("li", null, tx("Arrival 과 OH Stock 은 입항(ATA) 기준입니다. TSC 입고일이나 Current Status 의 OH Stock(통관 후)과 다릅니다. 입항월 = ATA → ETA 선사 → Pl. arrival(실제 도착 정보), 없으면 ETA From TDD → PM + 리드타임(산출).")),
+      mk("li", null, tx("Arrival 과 OH Stock 은 입항(ATA) 기준입니다. TSC 입고일이나 Current Status 의 OH Stock(통관 후)과 다릅니다. 입항월 = ATA → ETA 선사 → Pl. arrival(실제 도착 정보), 없으면 PM + 리드타임(산출).")),
+      mk("li", null, tx("산출의 구분: 선박 배정 = Vessel 이 있는 차량, 미배정 = Vessel 이 없는 선적 전 차량, 미배정 이월 = 미배정 중 PM + 리드타임이 당월보다 앞인 차량(선적·입항의 미배정 이월과 같은 기준), 계획 = 계획 수량.")),
+      mk("li", null, tx("미배정 이월 차량은 당월과 다음 달에는 운송 중, 그 다음 달에 입항하는 것으로 봅니다.")),
       mk("li", null, tx("In Transit(월말): Invoice 가 있는 차량은 Invoice 월부터(실적), 없는 차량과 계획 수량은 생산월 다음 달부터(산출) 입항 전 달까지. Invoice 가 없는 차량은 기준값이 정한 달까지 Shipping 월을 Invoice 월로 봅니다.")),
       mk("li", null, tx("Sales: 전달까지 실적, 당월부터 계획(값이 없으면 기준값의 초기값). OH Stock = 전월 OH + Arrival − Sales. 재고월수 = 재고 ÷ 최근 3개월 평균 Sales.")),
       mk("li", null, tx("지난 달에는 실적만 남깁니다. Invoice 가 없는 차량의 In Transit 과, 아직 들어오지 않은 차량의 추정 입항월이 지난 달이면 당월로 넘깁니다.")),
@@ -401,7 +403,7 @@ function build(root, data) {
     const cell = event.target.closest("td.drill");
     if (cell) {
       const group = model.groups.find((g) => g.key === cell.closest("tr").dataset.key);
-      if (group) openCell(model, group, cell.dataset.row, cell.dataset.month);
+      if (group) openCell(model, group, cell.dataset.row, cell.dataset.month, cell.dataset.part);
       return;
     }
     const card = event.target.closest("tr.card-row");

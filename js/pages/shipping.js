@@ -18,7 +18,6 @@ const view = { range: "rest", open: new Set() };
 const dash = () => mk("span", { class: "muted" }, "—");
 const monthLabel = (month) => `${month.slice(0, 4)}-${monthEn(month)}`; // "2026-10" → "2026-Oct"
 const ON_VESSEL = [STATUS.IN_TRANSIT, STATUS.SHIPMENT_SCHEDULED];
-const NOT_SHIPPED = [STATUS.ORDERED_CHANGEABLE, STATUS.ORDERED_FIXED, STATUS.IN_PRODUCTION];
 const ARRIVED = [STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
 
 // ---- 지표 4종 ----
@@ -93,8 +92,10 @@ function monthlyCard(vehicles, baseMonth, rerender) {
 
   // 수량 칸 → Logistics 열 필터 링크. Grand Total 행에만 건다.
   const linkFor = (voyages) => {
-    if (voyages.length === 1 && voyages[0].unassigned) {
-      return `#/logistics?vessel=&current_status=${encodeURIComponent(NOT_SHIPPED.join(","))}&eta_from_tdd=${voyages[0].key.slice(0, 7)}`;
+    // 미배정 · 미배정 이월 열은 열 필터로 나타낼 수 없어(놓이는 달이 PM + 리드타임 계산값이다) 차량 목록으로 넘긴다
+    if (voyages.length && voyages.every((y) => y.unassigned)) {
+      const list = voyages.flatMap((y) => schedule.commissions[keyOf(y)] ?? []);
+      return list.length ? `#/logistics?comm=${list.map(encodeURIComponent).join(",")}` : null;
     }
     const real = voyages.filter((y) => !y.unassigned);
     if (!real.length) return null;
@@ -183,9 +184,11 @@ function monthlyCard(vehicles, baseMonth, rerender) {
           "th",
           {
             class: `num unas${current(month)}`,
-            title: tx("Vessel 미배정 · ETA From TDD 월 기준 (Ordered(Changeable) · Ordered(Fixed) · In Production) · Pl. Arrival·Shipping·Vessel 반영 시 선박 열로 이동"),
+            title: y.carried
+              ? tx("Vessel 미배정 이월 · PM + 리드타임(월)이 당월보다 앞인데 선박이 없는 차량 (Ordered(Changeable) · Ordered(Fixed) · In Production)")
+              : tx("Vessel 미배정 · PM + 리드타임(월) 기준 (Ordered(Changeable) · Ordered(Fixed) · In Production) · Pl. Arrival·Shipping·Vessel 반영 시 선박 열로 이동"),
           },
-          tx("미배정")
+          y.carried ? tx("미배정 이월") : tx("미배정")
         )
       : mk("th", { class: `num${current(month)}`, title: `${y.arrived ? `${tx("입항 실적 (ATA 기준)")} ${y.date}` : `Shipping ${y.shipping || "—"} → ${y.date || "—"}`}${y.bl ? ` · B/L ${y.bl}` : ""}` }, y.vessel);
 
@@ -216,7 +219,7 @@ function monthlyCard(vehicles, baseMonth, rerender) {
         [
           tx("행: 구분 > 차종 > 모델(Model · Type · Axle · Cab · 비표준 옵션) · 열: 입항 월(ATA → ETA 선사 → Pl. arrival 순) > 선박 · 값: 모델별 선박 선적 대수 (In Transit + Shipment scheduled)"),
           tx("당월까지는 입항 실적 포함(ATA 기준, Bonded·OH·Sold)"),
-          tx("미배정 = Vessel 없이 ETA From TDD만 있는 오더 (ETA From TDD 월)"),
+          tx("미배정 = Vessel 이 없는 선적 전 오더 (PM + 리드타임(월)의 달) · 미배정 이월 = 그 달이 당월보다 앞인 오더"),
         ].join(" · ")
       ),
       mk("span", { class: "spacer" }),
@@ -259,7 +262,7 @@ function monthlyCard(vehicles, baseMonth, rerender) {
       { class: "muted small", style: "margin-top:6px" },
       [
         tx("선박의 입항 월은 ATA → ETA 선사 → Pl. arrival(AFAB) 순으로 결정. Grand Total 행의 수량 셀·월 Total 클릭 → 해당 선박 Logistics 목록(같은 건수). 모델 행과 Grand Total 열은 표시 전용."),
-        tx("미배정 셀 클릭 → 해당 월 ETA From TDD · Vessel 빈 값 목록. 월 Total 은 미배정을 포함한 그 달 전체."),
+        tx("미배정 · 미배정 이월 셀 클릭 → 그 차량의 Logistics 목록. 월 Total 은 미배정을 포함한 그 달 전체."),
         whole ? tx("올해 전체에서 당월 외 월은 Total만 표시 — 월 Total 머리글(▸) 클릭으로 선박 열 펼침.") : null,
       ]
         .filter(Boolean)

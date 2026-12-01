@@ -15,13 +15,15 @@
 // Sales 는 전달까지 실적, 당월부터 계획(비어 있으면 초기값).
 //
 // 지난 달에는 실적만 남긴다: 선적 기록(Invoice)이 없는 차량의 In Transit 과, 아직 들어오지 않은 차량의 추정 입항은
-// 지난 달에 두지 않고 당월 이후로 넘긴다(placeVehicle).
+// 지난 달에 두지 않고 당월 이후로 넘긴다(placeVehicle). 미배정 이월 차량은 당월의 다다음 달 입항으로 본다.
 import { addMonths } from "./dates.js";
 import { STATUS } from "./status.js";
 
 const PRODUCED = [STATUS.IN_PRODUCTION, STATUS.SHIPMENT_SCHEDULED, STATUS.IN_TRANSIT, STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
 // 이미 들어온 차량의 상태. 이 상태가 아닌 차량의 추정 입항월은 당월보다 앞에 두지 않는다
 const ARRIVED = [STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
+// 미배정 이월 차량의 입항월: 당월에서 이만큼 뒤의 달. 당월과 다음 달에는 운송 중으로 센다
+const CARRIED_ARRIVAL_AFTER = 2;
 
 /** 계획 구간이 시작하는 달: 당월의 다다음 달 */
 export const firstPlanMonth = (current) => addMonths(current, 2);
@@ -39,30 +41,38 @@ export function vehicleKind(status) {
 
 /**
  * 차량 한 대가 표의 어디에 들어가는지. 계산과 칸의 차량 목록이 같이 쓴다.
- * @param {{status, pm, arrival, estimate, invoice, lead}} v computeModel 의 차량
+ * @param {{status, pm, arrival, invoice, lead, unassigned}} v computeModel 의 차량
  * @param {string} planFrom 계획 구간이 시작하는 달
  * @param {string} current 당월
- * @returns {null|{kind, counted: boolean, arrival: string, arrivalActual: boolean, transit: null|{from: string, includeFrom: boolean, actual: boolean, notBefore?: string}}}
+ * @returns {null|{kind, counted: boolean, arrival: string, arrivalActual: boolean, group: "assigned"|"open"|"carried", transit: null|{from: string, includeFrom: boolean, actual: boolean, notBefore?: string}}}
  *   null = 계산에 넣지 않는 차량. counted = Arrival · In Transit · Invoice · Sales 에 넣는다(계획 구간의 Changeable 과 PM 없는 Changeable 은 넣지 않는다).
- *   arrival = 입항월. 실제 도착 정보가 있으면 그 달(arrivalActual), 없으면 추정한다: 추정 입항월(estimate, ETA From TDD) → 생산월 + 리드타임.
+ *   arrival = 입항월. 실제 도착 정보가 있으면 그 달(arrivalActual), 없으면 생산월 + 리드타임으로 추정한다.
  *     아직 들어오지 않은 차량의 추정 입항월이 당월보다 앞이면 당월로 본다(들어왔어야 할 달에 들어오지 못한 차량은 당월로 넘어온다).
+ *     다만 미배정 이월 차량은 선박도 없어 당월에 들어올 수 없으므로, 당월과 다음 달에는 운송 중이고 그 다음 달에 입항하는 것으로 본다.
  *   transit = 운송 구간의 시작. Invoice 가 있으면 그 달부터(실적), 없으면 생산월 다음 달부터(산출) —
  *     Invoice 가 없는 차량은 지난 달에는 세지 않고 당월부터만 센다(notBefore). 선적되지 못한 채 달이 넘어가면 당월로 넘어온다.
+ *   group = 산출 값의 구분: assigned = 선박이 정해진 차량, open = 미배정, carried = 미배정 이월(생산월 + 리드타임이 당월보다 앞)
  */
 export function placeVehicle(v, planFrom, current) {
   const kind = vehicleKind(v.status);
   if (!kind) return null;
   const counted = !(kind === "changeable" && (!v.pm || v.pm >= planFrom));
+  let group = "assigned";
+  if (v.unassigned) group = v.pm && addMonths(v.pm, v.lead) < current ? "carried" : "open";
   let arrival = "";
   if (counted) {
-    arrival = v.arrival || v.estimate || (v.pm ? addMonths(v.pm, v.lead) : "");
-    if (!v.arrival && arrival && arrival < current && !ARRIVED.includes(v.status)) arrival = current;
+    arrival = v.arrival || (v.pm ? addMonths(v.pm, v.lead) : "");
+    if (!v.arrival && arrival && group === "carried") arrival = addMonths(current, CARRIED_ARRIVAL_AFTER);
+    else if (!v.arrival && arrival && arrival < current && !ARRIVED.includes(v.status)) arrival = current;
   }
   let transit = null;
   if (arrival && v.invoice) transit = { from: v.invoice, includeFrom: true, actual: true };
   else if (arrival && v.pm) transit = { from: v.pm, includeFrom: false, actual: false, notBefore: current };
-  return { kind, counted, arrival, arrivalActual: Boolean(counted && v.arrival), transit };
+  return { kind, counted, arrival, arrivalActual: Boolean(counted && v.arrival), group, transit };
 }
+
+// 산출 값의 구분과 결과 배열 이름의 끝. plan = 계획 수량
+const CALC_GROUPS = { assigned: "Assigned", open: "Open", carried: "Carried", plan: "Plan" };
 
 /** 그 달 말에 운송 중인지: 시작한 뒤이고 입항월 전이다 */
 export const inTransitAt = (transit, arrival, month) =>
@@ -105,10 +115,10 @@ function coverage(stock, sales) {
  * @param {object} input
  * @param {string[]} input.months 표의 달 "YYYY-MM"(이어진 달, 오름차순)
  * @param {string} input.current 당월 "YYYY-MM"
- * @param {Array<{status: string, pm: string, arrival: string, estimate?: string, invoice: string, sales: string, lead: number}>} input.vehicles
+ * @param {Array<{status: string, pm: string, arrival: string, invoice: string, sales: string, lead: number, unassigned?: boolean}>} input.vehicles
  *   invoice = 운송이 시작된 달(Invoice 월. 부르는 쪽이 Invoice 가 없는 차량에 Shipping 월을 대신 넣을 수 있다)
- *   pm · arrival · estimate · invoice · sales 는 월("YYYY-MM") 또는 빈 글. arrival = 실제 도착 정보가 있는 차량의 입항월(없으면 빈 글),
- *   estimate = 실제 도착 정보가 없을 때 먼저 쓰는 추정 입항월(ETA From TDD),
+ *   pm · arrival · invoice · sales 는 월("YYYY-MM") 또는 빈 글. arrival = 실제 도착 정보가 있는 차량의 입항월(없으면 빈 글),
+ *   unassigned = 선박이 정해지지 않은 선적 전 차량(미배정),
  *   lead = 그 차량의 리드타임(월, PM ~ 입항). Cancelled · Rejected 는 넣지 않는다
  * @param {number} input.planLead 계획 수량에 쓰는 리드타임(월)
  * @param {Record<string, number>} [input.prodPlan] 월 → Production 계획 값
@@ -117,6 +127,7 @@ function coverage(stock, sales) {
  * @returns {object} 월별 배열(months 와 같은 길이):
  *   prodActual · prodFixed · prodChangeable · prodPlan(계획 구간의 계획 값) · prodPlanLeft(확정 구간에 남아 있는 계획 값, 계산에 쓰지 않는다) · prod(합계),
  *   invoice, arrActual(실제 도착 정보) · arrCalc(생산월 + 리드타임 산출) · arr,
+ *   arrCalc 와 itCalc 를 구분으로 나눈 것: …Assigned(선박 배정) · …Open(미배정) · …Carried(미배정 이월) · …Plan(계획 수량),
  *   salesActual · salesPast(전달까지의 실적) · salesPlanned(당월부터의 계획) · sales,
  *   ohActual(지난 달 말에 실제로 있던 재고: 실제 도착 정보가 있고 그 달 말까지 판매되지 않은 차량) · ohCalc(나머지) · oh,
  *   itActual(Invoice 실적) · itCalc(산출) · it, cover · coverIT · coverAll,
@@ -140,13 +151,15 @@ export function computeModel(input) {
   const salesActual = zeros(n);
   let openArrival = 0;
   let openSales = 0;
-  // 운송 구간: [시작(placeVehicle 의 transit), 입항월, 수량]
+  // 산출 입항을 구분으로 나눈 것
+  const arrCalcBy = Object.fromEntries(Object.keys(CALC_GROUPS).map((group) => [group, zeros(n)]));
+  // 운송 구간: [시작(placeVehicle 의 transit), 입항월, 수량, 구분]
   const pipes = [];
   const skipped = { noPm: 0, noArrival: 0 };
 
-  const addArrival = (month, quantity, target) => {
+  const addArrival = (month, quantity, targets) => {
     if (month < first) openArrival += quantity;
-    else if (index[month] != null) target[index[month]] += quantity;
+    else if (index[month] != null) for (const target of targets) target[index[month]] += quantity;
   };
 
   for (const v of vehicles) {
@@ -170,8 +183,8 @@ export function computeModel(input) {
       skipped.noArrival++;
       continue;
     }
-    addArrival(place.arrival, 1, place.arrivalActual ? arrActual : arrCalc);
-    if (place.transit) pipes.push([place.transit, place.arrival, 1]);
+    addArrival(place.arrival, 1, place.arrivalActual ? [arrActual] : [arrCalc, arrCalcBy[place.group]]);
+    if (place.transit) pipes.push([place.transit, place.arrival, 1, place.group]);
   }
 
   // 계획 값: 계획 구간의 것만 쓴다. 확정 구간에 남은 값은 따로 돌려준다(전환 차이 표시용)
@@ -186,8 +199,8 @@ export function computeModel(input) {
     }
     prodPlan[i] = quantity;
     const arrival = addMonths(month, planLead);
-    addArrival(arrival, quantity, arrCalc);
-    pipes.push([{ from: month, includeFrom: false, actual: false }, arrival, quantity]);
+    addArrival(arrival, quantity, [arrCalc, arrCalcBy.plan]);
+    pipes.push([{ from: month, includeFrom: false, actual: false }, arrival, quantity, "plan"]);
   });
 
   const prod = months.map((month, i) => prodActual[i] + prodFixed[i] + (month < planFrom ? prodChangeable[i] : prodPlan[i]));
@@ -221,17 +234,28 @@ export function computeModel(input) {
   });
   const ohCalc = oh.map((value, i) => value - ohActual[i]);
 
-  const inTransit = (actual) =>
+  // group 을 주면 산출 중 그 구분만 센다
+  const inTransit = (actual, group) =>
     months.map((month) =>
-      pipes.reduce((total, [transit, to, quantity]) => total + (transit.actual === actual && inTransitAt(transit, to, month) ? quantity : 0), 0)
+      pipes.reduce(
+        (total, [transit, to, quantity, own]) =>
+          total + (transit.actual === actual && (!group || own === group) && inTransitAt(transit, to, month) ? quantity : 0),
+        0
+      )
     );
   const itActual = inTransit(true);
   const itCalc = inTransit(false);
+  const byGroup = {};
+  for (const [group, suffix] of Object.entries(CALC_GROUPS)) {
+    byGroup[`arrCalc${suffix}`] = arrCalcBy[group];
+    byGroup[`itCalc${suffix}`] = inTransit(false, group);
+  }
   const it = itActual.map((value, i) => value + itCalc[i]);
 
   return {
     prodActual, prodFixed, prodChangeable, prodPlan, prodPlanLeft, prod,
     invoice, arrActual, arrCalc, arr, salesActual, salesPast, salesPlanned, sales, ohActual, ohCalc, oh, itActual, itCalc, it,
+    ...byGroup,
     cover: coverage(oh, sales),
     coverIT: coverage(it, sales),
     coverAll: coverage(oh.map((value, i) => value + it[i]), sales),
@@ -242,6 +266,7 @@ export function computeModel(input) {
 const SUM_KEYS = [
   "prodActual", "prodFixed", "prodChangeable", "prodPlan", "prodPlanLeft", "prod",
   "invoice", "arrActual", "arrCalc", "arr", "salesActual", "salesPast", "salesPlanned", "sales", "ohActual", "ohCalc", "oh", "itActual", "itCalc", "it",
+  ...Object.values(CALC_GROUPS).flatMap((suffix) => [`arrCalc${suffix}`, `itCalc${suffix}`]),
 ];
 
 /**

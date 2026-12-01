@@ -2,6 +2,7 @@
 // Model Master 에서 가져오는 값(Spec, 리드타임)을 붙인다.
 // 화면 전용 계산값은 List 에 저장하지 않고 여기서 만든다.
 import { readList, loadModelMaster } from "./masters.js";
+import { loadSettings } from "./settings-store.js";
 
 let cache;
 
@@ -50,6 +51,11 @@ async function read() {
     readList("logisticsAfab"),
     readList("logisticsMain"),
     loadModelMaster(),
+    // 기준값의 기본 리드타임을 화면 계산(derive.js)이 쓰게 한다. 파일이 없거나 읽지 못해도 차량 화면은 뜬다(대비값을 쓴다)
+    loadSettings().catch((err) => {
+      console.error(err);
+      return null;
+    }),
   ]);
 
   const modelByKey = new Map(models.map((m) => [m.moma_no, m]));

@@ -6,6 +6,7 @@ import { STATUS } from "../domain/status.js";
 import { monthOf } from "../domain/dates.js";
 import { COLUMNS, GROUPS, sourceBadge, stageClass } from "../data/columns.js";
 import { INPUT_FIELDS, changedFields, saveVehicleInputs, loadVehicleHistory, inputBlock } from "../data/store.js";
+import { estimatedArrivalMonth } from "../data/derive.js";
 import { createInput, labelOf, invalidMessage } from "./input-controls.js";
 
 const isEmpty = (v) => v == null || v === "";
@@ -30,8 +31,8 @@ function timeline(v) {
     ["TDD", v.tdd_calc],
     ["Dispatch", v.dispatch],
     ["Shipping", v.shipping],
-    // 도착일은 확정된 값부터: ATA → ETA(선사) → Planned Arrival → ETA From TDD
-    ["ETA·ATA", v.ata || v.eta_from_eukor_pirt || v.planned_arrival || v.eta_from_tdd],
+    // 도착일은 확정된 값부터: ATA → ETA(선사) → Planned Arrival → 추정 입항월(PM + 리드타임)
+    ["ETA·ATA", v.ata || v.eta_from_eukor_pirt || v.planned_arrival || (estimatedArrivalMonth(v) ? `${estimatedArrivalMonth(v)} (${tx("추정")})` : "")],
     ["Customs", v.customs_clearance_date],
     ["Sales", v.sales_month],
   ];

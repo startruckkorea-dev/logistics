@@ -9,17 +9,24 @@ import { coverageLevel } from "../domain/kufri.js";
 import { num } from "../app/charts.js";
 
 // 행 정의. key = 계산 결과의 배열 이름, cls = 행 색(css/kufri.css), flow = 연간 열에 합계를 낸다(아니면 연말 값),
-// drill = 칸을 누르면 차량 목록(past = 실적인 달만), subs = 펼침 행(값의 성격 — 실적 · 계획 · 산출 — 이 섞인 행은 모두 둔다)
+// drill = 칸을 누르면 차량 목록(past = 실적인 달만), subs = 펼침 행(값의 성격 — 실적 · 계획 · 산출 — 이 섞인 행은 모두 둔다).
+// 펼침 행 = [배열 이름, 줄 이름, 칸의 차량 목록에 넘기는 구분]. 구분이 있는 줄은 모델 줄에서 칸을 눌러 그 줄의 차량을 볼 수 있다
 export const ROWS = [
   {
     id: "prod", cls: "prod", label: "Production", key: "prod", flow: true, drill: true,
     subs: [["prodActual", "실적"], ["prodFixed", "확정"], ["prodChangeable", "Changeable"], ["prodPlan", "계획"]],
   },
   { id: "invoice", cls: "inv", label: "Invoice", key: "invoice", flow: true, drill: true },
-  { id: "arr", cls: "arr", label: "Arrival", key: "arr", flow: true, drill: true, subs: [["arrActual", "실제 도착 정보"], ["arrCalc", "생산 + 리드타임 산출"]] },
+  {
+    id: "arr", cls: "arr", label: "Arrival", key: "arr", flow: true, drill: true,
+    subs: [["arrActual", "실제 도착 정보", "actual"], ["arrCalcAssigned", "산출 · 선박 배정", "assigned"], ["arrCalcOpen", "산출 · 미배정", "open"], ["arrCalcCarried", "산출 · 미배정 이월", "carried"], ["arrCalcPlan", "산출 · 계획"]],
+  },
   { id: "sales", cls: "sal", label: "Sales", key: "sales", flow: true, drill: "past", subs: [["salesPast", "실적"], ["salesPlanned", "계획"]] },
   { id: "oh", cls: "oh", label: "OH Stock (월말 · 입항일 기준)", key: "oh", subs: [["ohActual", "실적"], ["ohCalc", "산출"]] },
-  { id: "it", cls: "it", label: "In Transit (월말)", key: "it", drill: true, subs: [["itActual", "실적 (Invoice)"], ["itCalc", "산출"]] },
+  {
+    id: "it", cls: "it", label: "In Transit (월말)", key: "it", drill: true,
+    subs: [["itActual", "실적 (Invoice)", "actual"], ["itCalcAssigned", "산출 · 선박 배정", "assigned"], ["itCalcOpen", "산출 · 미배정", "open"], ["itCalcCarried", "산출 · 미배정 이월", "carried"], ["itCalcPlan", "산출 · 계획"]],
+  },
   { id: "cover", cls: "cov", label: "재고월수 OH", key: "cover", cover: true },
   { id: "coverIT", cls: "cov", label: "재고월수 In Transit", key: "coverIT", cover: true },
   { id: "coverAll", cls: "cov", label: "전체 재고월수", key: "coverAll", cover: true },
@@ -41,7 +48,9 @@ export function modelBody(card, open) {
     total: !card.drill,
     lines: ROWS.flatMap((row) => [
       { row, values: card.result[row.key], group: card.drill ? card.key : null, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
-      ...(row.subs && open[row.id] ? row.subs.map(([key, label]) => ({ row, values: card.result[key], sub: key, label })) : []),
+      ...(row.subs && open[row.id]
+        ? row.subs.map(([key, label, part]) => ({ row, values: card.result[key], sub: key, label, part, group: card.drill ? card.key : null }))
+        : []),
     ]),
   };
 }
@@ -63,7 +72,9 @@ export function itemBody(row, entries, open) {
         row, values: entry.result[row.key], group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true,
         toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) },
       },
-      ...(row.subs && open[row.id] ? row.subs.map(([key, label]) => ({ row, values: entry.result[key], sub: key, label, deep: true })) : []),
+      ...(row.subs && open[row.id]
+        ? row.subs.map(([key, label, part]) => ({ row, values: entry.result[key], sub: key, label, part, group: entry.group ?? null, deep: true }))
+        : []),
     ]),
   };
 }
@@ -140,13 +151,15 @@ export function matrixTable(model, options) {
       const planned = (row.id === "sales" && key !== "salesPast" && month >= model.current) || (key === "prodPlan" && month >= model.planFrom);
       // 참고로만 보여 주는 칸: 계획 구간의 Changeable
       const reference = key === "prodChangeable" && month >= model.planFrom;
-      const canDrill = line.group && !line.sub && value && (row.drill === true || (row.drill === "past" && month < model.current));
+      const canDrill =
+        line.group && value && (line.sub ? Boolean(line.part) : row.drill === true || (row.drill === "past" && month < model.current));
       return mk(
         "td",
         {
           class: [monthClass(month), planned ? "plan" : "", reference ? "ref" : "", value < 0 ? "neg" : "", canDrill ? "drill" : ""].filter(Boolean).join(" "),
           "data-row": canDrill ? row.id : null,
           "data-month": canDrill ? month : null,
+          "data-part": canDrill && line.part ? line.part : null,
           title: reference && value ? tx("참고 — 계획 값에 포함된 수량이라 합계에 더하지 않습니다.") : null,
         },
         valueNode(value)

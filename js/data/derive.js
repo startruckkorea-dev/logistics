@@ -95,21 +95,47 @@ export function changeabilityDday(v, baseDate) {
 
 // ---- 입항 ----
 
+// 리드타임(월)이 빈 모델에 쓰는 값. 기준값(defaultLeadMonths)을 읽으면 그 값으로 바뀐다(settings-store.js 가 부른다).
+// 이 상수는 기준값을 읽지 못했을 때의 대비값이다
 const DEFAULT_LEAD_MONTHS = 3;
+let defaultLeadMonths = DEFAULT_LEAD_MONTHS;
+
+/** 기본 리드타임(월)을 정한다. 쓸 수 없는 값이면 대비값으로 돌아간다 */
+export function setDefaultLeadMonths(value) {
+  defaultLeadMonths = Number.isInteger(value) && value > 0 ? value : DEFAULT_LEAD_MONTHS;
+}
+
+/** 차량의 리드타임(월, PM ~ 입항): Model Master 의 값, 없으면 기본 리드타임 */
+export const leadMonthsOf = (v) => Number(v.lead_months) || defaultLeadMonths;
+
+/** 추정 입항월: PM 월 + 리드타임(월). PM 이 없으면 "". 선박이 정해지지 않은 차량을 놓는 달도 이것으로 정한다 */
+export function estimatedArrivalMonth(v) {
+  const pm = String(v.pm ?? "");
+  return /^\d{4}-(0[1-9]|1[0-2])/.test(pm) ? addMonths(pm.slice(0, 7), leadMonthsOf(v)) : "";
+}
 
 /** 입항 예정월: ATA → ETA(선사) → Planned Arrival → PM + 리드타임(월) */
 export function expectedArrivalMonth(v) {
   if (v.ata) return v.ata.slice(0, 7);
   if (v.eta_from_eukor_pirt) return v.eta_from_eukor_pirt.slice(0, 7);
   if (v.planned_arrival) return v.planned_arrival.slice(0, 7);
-  if (v.pm) return addMonths(v.pm.slice(0, 7),Number(v.lead_months) || DEFAULT_LEAD_MONTHS);
-  return "";
+  return estimatedArrivalMonth(v);
 }
 
 const ON_VESSEL = [STATUS.IN_TRANSIT, STATUS.SHIPMENT_SCHEDULED];
 const ARRIVED = [STATUS.BONDED_STOCK, STATUS.OH_STOCK, STATUS.SOLD];
 const NOT_SHIPPED = [STATUS.ORDERED_CHANGEABLE, STATUS.ORDERED_FIXED, STATUS.IN_PRODUCTION];
 export const UNASSIGNED = "미배정";
+export const UNASSIGNED_CARRIED = "미배정 이월";
+
+/** 미배정: 선박이 정해지지 않았고 아직 선적 전인 차량. 선적·입항과 KUFRI 가 같이 쓴다 */
+export const isUnassigned = (v) => !v.vessel && NOT_SHIPPED.includes(v.current_status);
+
+/** 이월: 미배정인데 추정 입항월(PM + 리드타임)이 기준월보다 앞이다(들어왔어야 할 달이 지났다) */
+export function isCarriedOver(v, baseMonth) {
+  const month = estimatedArrivalMonth(v);
+  return isUnassigned(v) && Boolean(month) && month < baseMonth;
+}
 
 // 가장 이른 날짜
 const earliest = (dates) => dates.filter(Boolean).sort()[0] ?? "";
@@ -231,7 +257,8 @@ export const voyageMonth = (voyage) => (voyage.eta_final || voyage.eta_carrier |
  * @param {{onlyMonth?: string, range?: {from: string, to: string}, unassigned?: boolean}} [options]
  *   onlyMonth : 그 달만 집계
  *   range     : 기간 안의 모든 달을 열로 둔다
- *   unassigned: 선박 없이 ETA From TDD 만 있는 오더를 그 달의 "미배정" 열로 집계
+ *   unassigned: 미배정 차량(isUnassigned)을 추정 입항월(PM + 리드타임)의 "미배정" 열로 집계.
+ *               그 달이 기준월보다 앞인 차량(이월)은 기준월의 "미배정 이월" 열로 모은다. PM 이 없는 차량은 놓을 달이 없어 뺀다
  * @returns {{months: string[], voyagesByMonth: Record<string, object[]>,
  *            groups: Array<{gen, vehicles: Array<{vehicle, rows: Array<{label, attrs, by, total}>}>}>,
  *            grand: Record<string, number>, commissions: Record<string, string[]>, total: number, inTransit: number, arrived: number}}
@@ -276,15 +303,21 @@ export function arrivalSchedule(vehicles, baseMonth, options = {}) {
   }
   if (unassigned) {
     for (const v of vehicles) {
-      if (v.vessel || !v.eta_from_tdd || !NOT_SHIPPED.includes(v.current_status)) continue;
-      const month = v.eta_from_tdd.slice(0, 7);
-      if (month < baseMonth || !inRange(month) || (onlyMonth && month !== onlyMonth)) continue;
-      const key = `${month}|${UNASSIGNED}`;
+      if (!isUnassigned(v)) continue;
+      const estimated = estimatedArrivalMonth(v);
+      if (!estimated) continue;
+      const carried = estimated < baseMonth;
+      const month = carried ? baseMonth : estimated;
+      if (!inRange(month) || (onlyMonth && month !== onlyMonth)) continue;
+      const name = carried ? UNASSIGNED_CARRIED : UNASSIGNED;
+      const key = `${month}|${name}`;
       const column = (voyagesByMonth[month] ??= []);
-      // 미배정 열은 정렬 뒤에 넣어 그 달의 마지막 열이 된다
-      if (!column.some((voyage) => voyage.key === key)) column.push({ vessel: UNASSIGNED, key, shipping: "", unassigned: true });
+      if (!column.some((voyage) => voyage.key === key)) column.push({ vessel: name, key, shipping: "", unassigned: true, carried });
       items.push({ v, key });
     }
+    // 미배정 열은 선박 열 뒤, 이월 열은 그 뒤에 둔다
+    const order = (voyage) => (voyage.carried ? 2 : voyage.unassigned ? 1 : 0);
+    for (const column of Object.values(voyagesByMonth)) column.sort((a, b) => order(a) - order(b));
   }
 
   const byModel = new Map();

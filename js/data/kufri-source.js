@@ -2,7 +2,7 @@
 // 모델 행은 다른 화면과 같은 묶음이다(구분 > 차종 > 모델, derive.js 의 arrivalModelLabel).
 import { STATUS } from "../domain/status.js";
 import { computeModel, computeTotals, monthList, firstPlanMonth, placeVehicle, inTransitAt } from "../domain/kufri.js";
-import { arrivalModelLabel, vehicleTypes } from "./derive.js";
+import { arrivalModelLabel, vehicleTypes, leadMonthsOf, isUnassigned } from "./derive.js";
 
 // 날짜나 월로 시작하는 글의 월 "YYYY-MM". 그 밖의 글은 빈 글
 const monthOfText = (value) => (/^\d{4}-(0[1-9]|1[0-2])/.test(String(value ?? "")) ? String(value).slice(0, 7) : "");
@@ -26,11 +26,11 @@ const toInput = (v, settings) => ({
   status: v.current_status,
   pm: monthOfText(v.pm),
   arrival: arrivalInfoMonth(v),
-  // 선박이 정해지지 않은 차량의 추정 입항월. 선적·입항의 "미배정"과 같은 날짜를 본다
-  estimate: monthOfText(v.eta_from_tdd),
   invoice: invoiceMonth(v, settings.invoiceFromShippingUntil),
   sales: monthOfText(v.sales_month),
-  lead: Number(v.lead_months) || settings.defaultLeadMonths,
+  // 리드타임과 미배정 판정은 선적·입항과 같은 함수를 쓴다(derive.js)
+  lead: leadMonthsOf(v),
+  unassigned: isUnassigned(v),
   v,
 });
 
@@ -150,15 +150,19 @@ export function buildKufri(source) {
  * @param {string} month
  * @param {string} planFrom 계획 구간이 시작하는 달
  * @param {string} current 당월
+ * @param {string} [part] 펼침 행의 구분(note 의 값). 주면 그 구분의 차량만 돌려준다
  * @returns {Array<{v: object, kind: string, pm: string, arrival: string, note: string}>}
- *   note: Production 은 구분(actual · fixed · changeable), Arrival 은 actual(실제 도착 정보) · calc(산출), In Transit 은 actual(Invoice) · calc
+ *   note: Production 은 구분(actual · fixed · changeable). Arrival 은 actual(실제 도착 정보), In Transit 은 actual(Invoice),
+ *   둘의 산출은 assigned(선박 배정) · open(미배정) · carried(미배정 이월)
  */
-export function cellVehicles(group, row, month, planFrom, current) {
+export function cellVehicles(group, row, month, planFrom, current, part) {
   const out = [];
   for (const x of group.inputs) {
     const place = placeVehicle(x, planFrom, current);
     if (!place) continue;
-    const item = (note) => out.push({ v: x.v, kind: place.kind, pm: x.pm, arrival: place.arrival, note });
+    const item = (note) => {
+      if (!part || note === part) out.push({ v: x.v, kind: place.kind, pm: x.pm, arrival: place.arrival, note });
+    };
     if (row === "prod") {
       if (x.pm === month) item(place.kind);
       continue;
@@ -166,8 +170,8 @@ export function cellVehicles(group, row, month, planFrom, current) {
     if (!place.counted) continue;
     if (row === "invoice" && x.invoice === month) item("");
     else if (row === "sales" && x.sales === month) item("");
-    else if (row === "arr" && place.arrival === month) item(place.arrivalActual ? "actual" : "calc");
-    else if (row === "it" && inTransitAt(place.transit, place.arrival, month)) item(place.transit.actual ? "actual" : "calc");
+    else if (row === "arr" && place.arrival === month) item(place.arrivalActual ? "actual" : place.group);
+    else if (row === "it" && inTransitAt(place.transit, place.arrival, month)) item(place.transit.actual ? "actual" : place.group);
   }
   return out;
 }

@@ -3,6 +3,7 @@
 // Optimus 분류의 이름과 분류표의 값은 코드에 두지 않고 이 파일에만 둔다. 형식은 schema/settings.schema.json.
 import { ENV_NAME, SHAREPOINT } from "../lib/config.js";
 import { readJsonFile, writeJsonFile } from "../lib/sharepoint.js";
+import { setDefaultLeadMonths } from "./derive.js";
 
 /** 판매 계획 초기값 규칙: 최근 6개월 실적 평균 / 최근 3개월 실적 평균 / 0 */
 export const SALES_INIT = ["avg6", "avg3", "zero"];
@@ -132,6 +133,8 @@ let settings;
 // 읽은 파일을 화면이 쓰는 모양으로
 const stateOf = (file) => {
   const isObject = file?.data != null && typeof file.data === "object" && !Array.isArray(file.data);
+  // 리드타임이 빈 모델에 쓰는 기본값은 모든 화면이 이 값을 쓴다(derive.js). 쓸 수 없는 파일이면 대비값으로 돌아간다
+  setDefaultLeadMonths(isObject && file.data.environment === ENV_NAME ? file.data.defaultLeadMonths : undefined);
   return {
     data: isObject ? file.data : null,
     etag: file?.etag ?? "",
@@ -175,6 +178,7 @@ export async function saveSettings(patch) {
     const res = await writeJsonFile(SHAREPOINT.settingsFile, next, current.etag);
     current.data = next;
     current.etag = res.etag;
+    setDefaultLeadMonths(next.defaultLeadMonths);
     // 응답에 ETag 가 없으면 다음 저장을 위해 다시 읽는다
     if (!current.etag) current.etag = (await readJsonFile(SHAREPOINT.settingsFile))?.etag ?? "";
     return { ok: true, conflict: false, code: "", errors: [] };

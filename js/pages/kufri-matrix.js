@@ -10,7 +10,7 @@ import { num } from "../app/charts.js";
 
 // 행 정의. key = 계산 결과의 배열 이름, cls = 행 색(css/kufri.css), flow = 연간 열에 합계를 낸다(아니면 연말 값),
 // drill = 칸을 누르면 차량 목록(past = 실적인 달만), subs = 펼침 행(값의 성격 — 실적 · 계획 · 산출 — 이 섞인 행은 모두 둔다).
-// 펼침 행 = [배열 이름, 줄 이름, 칸의 차량 목록에 넘기는 구분]. 구분이 있는 줄은 모델 줄에서 칸을 눌러 그 줄의 차량을 볼 수 있다
+// 펼침 행 = [배열 이름, 줄 이름, 칸의 차량 목록에 넘기는 구분]. 구분이 있는 줄은 칸을 눌러 그 줄의 차량을 볼 수 있다
 export const ROWS = [
   {
     id: "prod", cls: "prod", label: "Production", key: "prod", flow: true, drill: true,
@@ -37,7 +37,7 @@ export const EXPANDABLE = ROWS.filter((row) => row.subs).map((row) => row.id);
 
 /**
  * 모델별 보기의 묶음 하나: 한 모델(또는 합계)의 행 9종.
- * @param {{key, title, meta?, result, drill: boolean}} card drill = 칸을 누르면 차량 목록(모델 묶음만)
+ * @param {{key, title, meta?, result, total?: boolean}} card total = 합계 묶음. key 는 칸의 차량 목록이 묶음을 찾는 데도 쓴다
  * @param {Record<string, boolean>} open 펼친 행
  */
 export function modelBody(card, open) {
@@ -45,11 +45,11 @@ export function modelBody(card, open) {
     key: card.key,
     title: card.title,
     meta: card.meta,
-    total: !card.drill,
+    total: Boolean(card.total),
     lines: ROWS.flatMap((row) => [
-      { row, values: card.result[row.key], group: card.drill ? card.key : null, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
+      { row, values: card.result[row.key], group: card.key, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
       ...(row.subs && open[row.id]
-        ? row.subs.map(([key, label, part]) => ({ row, values: card.result[key], sub: key, label, part, group: card.drill ? card.key : null }))
+        ? row.subs.map(([key, label, part]) => ({ row, values: card.result[key], sub: key, label, part, group: card.key }))
         : []),
     ]),
   };
@@ -58,7 +58,7 @@ export function modelBody(card, open) {
 /**
  * 항목별 보기의 묶음 하나: 한 행(Production 등)의 전체 합계 · 차종 합계 · 모델.
  * @param {object} row ROWS 의 행
- * @param {Array<{label: string, result: object, group?: string, strong?: boolean}>} entries group = 모델 행의 key(칸의 차량 목록용)
+ * @param {Array<{label: string, result: object, group?: string, strong?: boolean, hint?: string}>} entries hint = 줄 이름에 마우스를 올리면 보이는 설명(모델 줄의 리드타임 등), group = 줄의 key(칸의 차량 목록용. 합계 줄도 준다)
  * @param {Record<string, boolean>} open 펼친 행. 펼치면 줄마다 그 아래에 펼침 행이 나온다
  */
 export function itemBody(row, entries, open) {
@@ -69,7 +69,7 @@ export function itemBody(row, entries, open) {
     total: true,
     lines: entries.flatMap((entry) => [
       {
-        row, values: entry.result[row.key], group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true,
+        row, values: entry.result[row.key], group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true, hint: entry.hint,
         toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) },
       },
       ...(row.subs && open[row.id]
@@ -169,7 +169,11 @@ export function matrixTable(model, options) {
     const caret = line.toggle ? mk("span", { class: "caret" }, line.toggle.on ? "▾" : "▸") : null;
     const toggleAttrs = { "data-tog": line.toggle ? line.toggle.id : null, title: line.toggle ? tx("클릭 → 펼치기 / 접기") : null };
     if (line.sub) label = mk("td", { class: `lbl sub${line.deep ? " deep" : ""}` }, tx(line.label));
-    else if (line.plain) label = mk("td", { class: `lbl${line.strong ? " strong" : " sub"}${line.toggle ? " tog" : ""}`, ...toggleAttrs }, caret, line.label);
+    else if (line.plain) {
+      // 줄의 설명이 있으면 풍선 도움말에 같이 넣는다
+      const title = [line.hint, toggleAttrs.title].filter(Boolean).join("\n") || null;
+      label = mk("td", { class: `lbl${line.strong ? " strong" : " sub"}${line.toggle ? " tog" : ""}`, ...toggleAttrs, title }, caret, line.label);
+    }
     else {
       label = mk(
         "td",

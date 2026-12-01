@@ -7,8 +7,17 @@ import { arrivalModelLabel, vehicleTypes, leadMonthsOf, isUnassigned } from "./d
 // 날짜나 월로 시작하는 글의 월 "YYYY-MM". 그 밖의 글은 빈 글
 const monthOfText = (value) => (/^\d{4}-(0[1-9]|1[0-2])/.test(String(value ?? "")) ? String(value).slice(0, 7) : "");
 
-/** 실제 도착 정보가 있는 차량의 입항월: ATA → ETA(선사) → Planned Arrival. 없으면 빈 글 */
-export const arrivalInfoMonth = (v) => monthOfText(v.ata) || monthOfText(v.eta_from_eukor_pirt) || monthOfText(v.planned_arrival);
+/**
+ * 실제 도착 정보가 있는 차량의 입항월과 그 값이 온 열: ATA → ETA(선사) → Planned Arrival. 없으면 둘 다 빈 글
+ * @returns {{month: string, source: "ata"|"eta"|"planned"|""}}
+ */
+export function arrivalInfo(v) {
+  for (const [source, value] of [["ata", v.ata], ["eta", v.eta_from_eukor_pirt], ["planned", v.planned_arrival]]) {
+    const month = monthOfText(value);
+    if (month) return { month, source };
+  }
+  return { month: "", source: "" };
+}
 
 /**
  * 운송이 시작된 달: Invoice 월. Invoice 가 없는 차량은 Shipping 월이 기준값의 달(invoiceFromShippingUntil)까지일 때 Shipping 월로 대신한다
@@ -25,7 +34,8 @@ export function invoiceMonth(v, shippingUntil) {
 const toInput = (v, settings) => ({
   status: v.current_status,
   pm: monthOfText(v.pm),
-  arrival: arrivalInfoMonth(v),
+  arrival: arrivalInfo(v).month,
+  arrivalSource: arrivalInfo(v).source,
   invoice: invoiceMonth(v, settings.invoiceFromShippingUntil),
   sales: monthOfText(v.sales_month),
   // 리드타임과 미배정 판정은 선적·입항과 같은 함수를 쓴다(derive.js)
@@ -151,7 +161,9 @@ export function buildKufri(source) {
  * @param {string} planFrom 계획 구간이 시작하는 달
  * @param {string} current 당월
  * @param {string} [part] 펼침 행의 구분(note 의 값). 주면 그 구분의 차량만 돌려준다
- * @returns {Array<{v: object, kind: string, pm: string, arrival: string, note: string}>}
+ * @returns {Array<{v: object, kind: string, pm: string, arrival: string, lead: number, note: string, source: string}>}
+ *   lead: 그 차량의 리드타임(월)
+ *   source: Arrival 의 실제 도착 정보가 온 열(ata · eta · planned). 그 밖에는 빈 글
  *   note: Production 은 구분(actual · fixed · changeable). Arrival 은 actual(실제 도착 정보), In Transit 은 actual(Invoice),
  *   둘의 산출은 assigned(선박 배정) · open(미배정) · carried(미배정 이월)
  */
@@ -161,7 +173,7 @@ export function cellVehicles(group, row, month, planFrom, current, part) {
     const place = placeVehicle(x, planFrom, current);
     if (!place) continue;
     const item = (note) => {
-      if (!part || note === part) out.push({ v: x.v, kind: place.kind, pm: x.pm, arrival: place.arrival, note });
+      if (!part || note === part) out.push({ v: x.v, kind: place.kind, pm: x.pm, arrival: place.arrival, lead: x.lead, note, source: row === "arr" && note === "actual" ? x.arrivalSource : "" });
     };
     if (row === "prod") {
       if (x.pm === month) item(place.kind);

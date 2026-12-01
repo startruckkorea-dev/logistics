@@ -26,10 +26,17 @@ const NOTE_LABEL = {
   arr: { actual: "실제 도착 정보", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
   it: { actual: "실적 (Invoice)", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
 };
+// 차량 목록의 구분에 쓰는, 실제 도착 정보가 온 열
+const SOURCE_LABEL = { ata: "실제 도착 정보 · ATA", eta: "실제 도착 정보 · ETA From EUKOR/PIRT", planned: "실제 도착 정보 · Planned Arrival" };
+// 모델 행의 리드타임(계획 수량에 쓰는 값)과 그 값이 온 연식
+const leadText = (group) => tx("리드타임 {n}개월", { n: group.lead }) + (group.leadYear ? ` (MY ${group.leadYear})` : "");
 
-// 칸의 차량 목록 창
-function openCell(model, group, rowId, month, part) {
-  const items = cellVehicles(group, rowId, month, model.planFrom, model.current, part);
+// 칸의 차량 목록 창. groups = 그 줄에 든 모델 행(모델 줄은 하나, 합계 줄은 여러 개 — 그때는 Model 열을 보여 준다)
+function openCell(model, title, groups, rowId, month, part) {
+  const items = groups.flatMap((group) =>
+    cellVehicles(group, rowId, month, model.planFrom, model.current, part).map((item) => ({ ...item, model: group.label }))
+  );
+  const many = groups.length > 1;
   const row = ROWS.find((r) => r.id === rowId);
   const vehicles = items.map((item) => item.v);
   const copy = mk("button", { class: "btn", type: "button" }, tx("Commission No 복사"));
@@ -43,16 +50,17 @@ function openCell(model, group, rowId, month, part) {
     }
   });
   openModal(
-    `${group.label} · ${row.label.split(" (")[0]}${part ? ` · ${tx(NOTE_LABEL[rowId][part])}` : ""} · ${month}`,
+    `${title} · ${row.label.split(" (")[0]}${part ? ` · ${tx(NOTE_LABEL[rowId][part])}` : ""} · ${month}`,
     [
-      mk("p", { class: "muted small" }, tx("{n}대", { n: num(items.length) })),
+      // 모델 하나의 목록이면 그 모델 행의 리드타임과 연식도 보여 준다
+      mk("p", { class: "muted small" }, [tx("{n}대", { n: num(items.length) }), many ? "" : leadText(groups[0])].filter(Boolean).join(" · ")),
       mk(
         "table",
         { class: "tbl compact" },
         mk(
           "thead",
           null,
-          mk("tr", null, mk("th", null, "Commission No"), mk("th", null, "Current Status"), mk("th", null, "MY"), mk("th", null, "PM"), mk("th", null, tx("입항월")), mk("th", null, tx("구분")))
+          mk("tr", null, many ? mk("th", null, "Model") : null, mk("th", null, "Commission No"), mk("th", null, "Current Status"), mk("th", null, "MY"), mk("th", null, tx("리드타임(월)")), mk("th", null, "PM"), mk("th", null, tx("입항월")), mk("th", null, tx("구분")))
         ),
         mk(
           "tbody",
@@ -61,12 +69,14 @@ function openCell(model, group, rowId, month, part) {
             mk(
               "tr",
               null,
+              many ? mk("td", null, item.model) : null,
               mk("td", { class: "mono" }, item.v.commission_no),
               mk("td", null, mk("span", { class: `pill ${stageClass(item.v.current_status)}` }, item.v.current_status)),
               mk("td", null, item.v.model_year ?? ""),
+              mk("td", { class: "num" }, item.lead),
               mk("td", { class: "mono" }, item.pm),
               mk("td", { class: "mono" }, item.arrival),
-              mk("td", null, item.note ? tx(NOTE_LABEL[rowId]?.[item.note] ?? item.note) : "")
+              mk("td", null, item.note ? tx(SOURCE_LABEL[item.source] ?? NOTE_LABEL[rowId]?.[item.note] ?? item.note) : "")
             )
           )
         )
@@ -181,7 +191,7 @@ function build(root, data) {
     const found = (group) => !term || `${group.label} ${group.gen}`.toLowerCase().includes(term);
     const match = (group) => (view.inactive || live(group)) && found(group);
     let hiddenModels = 0;
-    const cards = [{ key: TOTAL_KEY, title: tx("전체 합계"), meta: tx("모델 {n}개", { n: num(model.groups.length) }), result: model.total, drill: false }];
+    const cards = [{ key: TOTAL_KEY, title: tx("전체 합계"), meta: tx("모델 {n}개", { n: num(model.groups.length) }), result: model.total, total: true }];
     let shownModels = 0;
     for (const section of model.sections) {
       if (view.vehicle && section.vehicle !== view.vehicle) continue;
@@ -192,18 +202,17 @@ function build(root, data) {
         title: tx("{v} 합계", { v: section.vehicle || tx("(차종 없음)") }),
         meta: tx("모델 {n}개", { n: num(section.groups.length) }),
         result: section.total,
-        drill: false,
+        total: true,
       });
       for (const group of own) {
         shownModels++;
         cards.push({
           key: group.key,
           title: group.label || tx("(모델 없음)"),
-          meta: [group.gen, tx("리드타임 {n}개월", { n: group.lead }) + (group.leadYear ? ` (MY ${group.leadYear})` : ""), tx("차량 {n}대", { n: num(group.inputs.length) })]
+          meta: [group.gen, leadText(group), tx("차량 {n}대", { n: num(group.inputs.length) })]
             .filter(Boolean)
             .join(" · "),
           result: group.result,
-          drill: true,
         });
       }
     }
@@ -214,7 +223,7 @@ function build(root, data) {
         ? ROWS.map((row) =>
             itemBody(
               row,
-              cards.map((card) => ({ label: card.title, result: card.result, group: card.drill ? card.key : undefined, strong: !card.drill })),
+              cards.map((card) => ({ label: card.title, result: card.result, group: card.key, strong: Boolean(card.total), hint: card.total ? null : card.meta })),
               view.open
             )
           )
@@ -402,8 +411,15 @@ function build(root, data) {
     }
     const cell = event.target.closest("td.drill");
     if (cell) {
-      const group = model.groups.find((g) => g.key === cell.closest("tr").dataset.key);
-      if (group) openCell(model, group, cell.dataset.row, cell.dataset.month, cell.dataset.part);
+      // 줄의 key → 그 줄에 든 모델 행. 합계 줄은 화면에서 숨긴 모델도 포함한다(합계 숫자와 같게)
+      const key = cell.closest("tr").dataset.key;
+      const section = model.sections.find((s) => sectionKey(s.vehicle) === key);
+      const single = model.groups.find((g) => g.key === key);
+      let target = null;
+      if (key === TOTAL_KEY) target = [tx("전체 합계"), model.groups];
+      else if (section) target = [tx("{v} 합계", { v: section.vehicle || tx("(차종 없음)") }), section.groups];
+      else if (single) target = [single.label, [single]];
+      if (target) openCell(model, target[0], target[1], cell.dataset.row, cell.dataset.month, cell.dataset.part);
       return;
     }
     const card = event.target.closest("tr.card-row");

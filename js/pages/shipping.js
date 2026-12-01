@@ -11,9 +11,14 @@ import { num, monthEn } from "../app/charts.js";
 import { vesselsCard } from "./shipping-vessels.js";
 
 // 화면 상태
-//   range: 월별 표의 기간. "rest" = 이번 달~연말, "year" = 올해 전체
-//   open : 올해 전체 보기에서 선박 열을 펼친 달
+//   range: 월별 표의 기간. "rest" = 이번 달~연말(9월부터는 내년 말까지 이어 본다), "year" = 올해 전체, "last" = 지난해 전체(1~3월에만)
+//   open : 올해 전체·지난해 전체 보기에서 선박 열을 펼친 달
 const view = { range: "rest", open: new Set() };
+
+// 이 달부터 "이번 달~연말" 보기를 내년 12월까지 이어 본다. 미배정 차량이 PM + 리드타임(월)으로 내년 칸에 놓이기 시작하는 때
+const NEXT_YEAR_FROM = 9;
+// 해가 바뀐 뒤 이 달까지 "지난해 전체" 버튼을 둔다
+const LAST_YEAR_UNTIL = 3;
 
 const dash = () => mk("span", { class: "muted" }, "—");
 const monthLabel = (month) => `${month.slice(0, 4)}-${monthEn(month)}`; // "2026-10" → "2026-Oct"
@@ -79,16 +84,43 @@ function evenColumns(table) {
 // ---- 월별 입항 예정·실적: 행 = 구분 > 차종 > 모델, 열 = 입항 월 > 선박 ----
 function monthlyCard(vehicles, baseMonth, rerender) {
   const year = baseMonth.slice(0, 4);
-  const whole = view.range === "year";
-  const range = { from: whole ? `${year}-01` : baseMonth, to: `${year}-12` };
+  const monthNo = Number(baseMonth.slice(5, 7));
+  const extended = monthNo >= NEXT_YEAR_FROM;
+  const hasLast = monthNo <= LAST_YEAR_UNTIL;
+  const mode = view.range === "last" && !hasLast ? "rest" : view.range;
+  const whole = mode === "year";
+  const folded = mode !== "rest"; // 올해 전체·지난해 전체: 월 Total 만 보이고 머리글로 펼친다
+  const yearEnd = `${year}-12`;
+  const lastYear = String(Number(year) - 1);
+  const restRange = { from: baseMonth, to: extended ? `${Number(year) + 1}-12` : yearEnd };
+  const range = whole ? { from: `${year}-01`, to: yearEnd } : mode === "last" ? { from: `${lastYear}-01`, to: `${lastYear}-12` } : restRange;
   const schedule = arrivalSchedule(vehicles, baseMonth, { range, unassigned: true });
-  const { months, voyagesByMonth } = schedule;
+  const { voyagesByMonth } = schedule;
+  // 내년까지 이어 볼 때는 선박·미배정이 있는 마지막 달에서 끝낸다(올해 12월까지는 비어 있어도 둔다).
+  // 버튼 문구가 보기에 따라 달라지지 않게, 다른 보기를 보고 있을 때도 같은 달을 구한다
+  const restEnd = (() => {
+    if (!extended) return yearEnd;
+    const rest = mode === "rest" ? schedule : arrivalSchedule(vehicles, baseMonth, { range: restRange, unassigned: true });
+    const filled = rest.months.filter((month) => rest.voyagesByMonth[month].length > 0).pop();
+    return filled && filled > yearEnd ? filled : yearEnd;
+  })();
+  const months = mode === "rest" ? schedule.months.filter((month) => month <= restEnd) : schedule.months;
+  const cut = mode === "rest" && restEnd < restRange.to;
 
-  const keyOf = (y) => y.key; // 선박 = 선박 이름 + Shipping 날짜, 입항 실적·미배정 = "YYYY-MM|…"
+  // 두 해에 걸쳐 보일 때는 해마다 마지막 달 뒤에 연도 소계 열을 둔다(표시 전용)
+  const spansYears = months.length > 0 && months[0].slice(0, 4) !== months[months.length - 1].slice(0, 4);
+  const closesYear = (month) => {
+    if (!spansYears) return false;
+    const next = months[months.indexOf(month) + 1];
+    return !next || next.slice(0, 4) !== month.slice(0, 4);
+  };
+  const yearHead = (month) => (closesYear(month) ? [mk("th", { class: "num gt", rowspan: 2 }, `${month.slice(0, 4)} Total`)] : []);
+
+  const keyOf = (y) => y.key; // 선박 =선박 이름 + Shipping 날짜, 입항 실적·미배정 = "YYYY-MM|…"
   const current = (month) => (whole && month === baseMonth ? " cur" : ""); // 당월 열 강조는 올해 전체 보기에서만
-  // 올해 전체 보기에서 당월이 아닌 달은 Total 만 보이고, 머리글을 누르면 선박 열이 펼쳐진다.
-  const shown = (month) => (!whole || month === baseMonth || view.open.has(month) ? voyagesByMonth[month] : []);
-  const togglable = (month) => whole && month !== baseMonth && voyagesByMonth[month].length > 0;
+  // 올해 전체·지난해 전체 보기에서 당월이 아닌 달은 Total 만 보이고, 머리글을 누르면 선박 열이 펼쳐진다.
+  const shown = (month) => (!folded || month === baseMonth || view.open.has(month) ? voyagesByMonth[month] : []);
+  const togglable = (month) => folded && month !== baseMonth && voyagesByMonth[month].length > 0;
 
   // 수량 칸 → Logistics 열 필터 링크. Grand Total 행에만 건다.
   const linkFor = (voyages) => {
@@ -127,14 +159,20 @@ function monthlyCard(vehicles, baseMonth, rerender) {
     const cells = [];
     const link = (voyages) => (linked ? linkFor(voyages) : null);
     let grand = 0;
+    let yearly = 0;
     for (const month of months) {
       for (const y of shown(month)) cells.push(cell(by[keyOf(y)] ?? 0, link([y])));
       const total = voyagesByMonth[month].reduce((sum, y) => sum + (by[keyOf(y)] ?? 0), 0);
       grand += total;
+      yearly += total;
       const totalCell = cell(total, link(voyagesByMonth[month]));
       totalCell.classList.add("tot");
       if (current(month)) totalCell.classList.add("cur");
       cells.push(totalCell);
+      if (closesYear(month)) {
+        cells.push(mk("td", { class: "num gt" }, num(yearly)));
+        yearly = 0;
+      }
     }
     cells.push(mk("td", { class: "num gt" }, num(grand)));
     return cells;
@@ -144,7 +182,7 @@ function monthlyCard(vehicles, baseMonth, rerender) {
     mk(
       "button",
       {
-        class: `btn sm${view.range === value ? " primary" : ""}`,
+        class: `btn sm${mode === value ? " primary" : ""}`,
         type: "button",
         onclick: () => {
           view.range = value;
@@ -226,8 +264,14 @@ function monthlyCard(vehicles, baseMonth, rerender) {
       mk(
         "div",
         { class: "btn-group" },
-        rangeButton("rest", tx("이번달~연말 ({a}~{b})", { a: monthLabel(baseMonth), b: monthLabel(range.to) })),
-        rangeButton("year", tx("올해 전체 ({y})", { y: year }))
+        rangeButton(
+          "rest",
+          restEnd > yearEnd
+            ? tx("이번달~내년말 ({a}~{b})", { a: monthLabel(baseMonth), b: monthLabel(restEnd) })
+            : tx("이번달~연말 ({a}~{b})", { a: monthLabel(baseMonth), b: monthLabel(restEnd) })
+        ),
+        rangeButton("year", tx("올해 전체 ({y})", { y: year })),
+        hasLast ? rangeButton("last", tx("지난해 전체 ({y})", { y: lastYear })) : null
       )
     ),
     mk(
@@ -245,8 +289,8 @@ function monthlyCard(vehicles, baseMonth, rerender) {
             mk("th", { rowspan: 2 }, "Model"),
             months.flatMap((month) =>
               shown(month).length
-                ? [mk("th", { class: `ym${current(month)}`, colspan: shown(month).length }, monthLabel(month)), totalHead(month)]
-                : [totalHead(month)]
+                ? [mk("th", { class: `ym${current(month)}`, colspan: shown(month).length }, monthLabel(month)), totalHead(month), ...yearHead(month)]
+                : [totalHead(month), ...yearHead(month)]
             ),
             mk("th", { class: "num gt", rowspan: 2 }, "Grand Total")
           ),
@@ -264,6 +308,8 @@ function monthlyCard(vehicles, baseMonth, rerender) {
         tx("선박의 입항 월은 ATA → ETA 선사 → Pl. arrival(AFAB) 순으로 결정. Grand Total 행의 수량 셀·월 Total 클릭 → 해당 선박 Logistics 목록(같은 건수). 모델 행과 Grand Total 열은 표시 전용."),
         tx("미배정 · 미배정 이월 셀 클릭 → 그 차량의 Logistics 목록. 월 Total 은 미배정을 포함한 그 달 전체."),
         whole ? tx("올해 전체에서 당월 외 월은 Total만 표시 — 월 Total 머리글(▸) 클릭으로 선박 열 펼침.") : null,
+        mode === "last" ? tx("지난해 전체에서는 월 Total만 표시 — 월 Total 머리글(▸) 클릭으로 선박 열 펼침.") : null,
+        cut ? tx("내년은 선박·미배정이 있는 마지막 달까지만 표시 — 그 뒤의 달은 값이 없어 숨김.") : null,
       ]
         .filter(Boolean)
         .join(" ")

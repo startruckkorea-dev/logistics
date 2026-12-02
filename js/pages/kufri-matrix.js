@@ -88,7 +88,7 @@ export function itemBody(row, entries, open) {
  * @param {object} options.limits 재고월수 등급의 기준값(stockLevelGrade 의 limits)
  * @param {Set<string>} options.collapsed 접은 묶음의 key
  * @param {null|object} [options.edit] 편집 중일 때만 준다. 계획 값을 넣는 칸을 입력칸으로 그린다:
- *   Production 은 모델 줄의 펼침 행 "계획"(계획 구간), Sales 는 모델 줄의 Sales(당월부터). 합계 줄에는 입력칸이 없다.
+ *   Production · Sales 모두 모델 줄의 펼침 행 "계획"에 둔다(Production 은 계획 구간, Sales 는 당월부터). 합계 줄에는 입력칸이 없다.
  *   { sides: {prod, sales}(그 쪽을 입력할 수 있는지), from: {prod, sales}(입력할 수 있는 첫 달), isModel(key)(모델 줄인지),
  *     entered(side, key, month)(넣어 둔 값. 미입력이면 null), pending(side, key, month)(저장 대기인지), init(key)(Sales 의 초기값) }
  * @returns {HTMLElement} 표가 든 상자(.kp-wrap)
@@ -167,7 +167,7 @@ export function matrixTable(model, options) {
       const canDrill =
         line.group && value && (line.sub ? Boolean(line.part) : row.drill === true || (row.drill === "past" && month < model.current));
       // 편집 중: 계획 값을 넣는 칸은 입력칸. 빈 칸 = 미입력(Sales 는 초기값이 흐리게 보인다)
-      const side = key === "prodPlan" ? "prod" : row.id === "sales" && !line.sub ? "sales" : null;
+      const side = key === "prodPlan" ? "prod" : key === "salesPlanned" ? "sales" : null;
       if (edit && side && edit.sides[side] && month >= edit.from[side] && edit.isModel(line.group)) {
         return mk(
           "td",

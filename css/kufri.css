@@ -254,7 +254,7 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.kp-tbl tr.kp-r-sal .kp-in {
+.kp-in[data-side="sales"] {
   border-color: var(--kp-sal-dot);
   color: var(--kp-sal-ink);
 }

@@ -425,7 +425,7 @@ function build(root, data) {
           ? mk(
               "div",
               { class: "callout" },
-              tx("Production 계획은 모델의 Production 펼침 행 '계획'에 {a} 부터, Sales 계획은 모델의 Sales 행에 {b} 부터 넣습니다. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).", {
+              tx("계획 값은 모델의 펼침 행 '계획'에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).", {
                 a: editableFrom("prod", model.current),
                 b: editableFrom("sales", model.current),
               })
@@ -552,8 +552,9 @@ function build(root, data) {
     try {
       data.plan = await loadPlan({ refresh: true });
       edit.on = usable("prod") || usable("sales");
-      // Production 계획의 입력칸은 펼침 행에 있다
+      // 입력칸은 펼침 행 "계획"에 있다
       if (edit.on && usable("prod")) view.open.prod = true;
+      if (edit.on && usable("sales")) view.open.sales = true;
     } catch (err) {
       console.error(err);
       toast(tx("계획 값을 불러오지 못했습니다"), `${err.status ?? ""} ${err.message ?? ""}`.trim());

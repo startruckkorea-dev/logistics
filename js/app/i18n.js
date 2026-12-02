@@ -755,7 +755,8 @@ const DICTIONARY = {
   "저장됨": "saved",
   "계획 값": "Plan values",
   "{s} 계획 파일({f})의 형식이나 환경이 맞지 않아 읽지 않았습니다. 그 계획은 입력할 수 없습니다.": "The {s} plan file ({f}) has a wrong format or environment and was not read. That plan cannot be entered.",
-  "Production 계획은 모델의 Production 펼침 행 '계획'에 {a} 부터, Sales 계획은 모델의 Sales 행에 {b} 부터 넣습니다. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).": "Enter the Production plan in each model's Production sub-row 'Plan' from {a}, and the Sales plan in each model's Sales row from {b}. An empty cell means not entered (Production 0, Sales uses the greyed default).",
+  "계획 값은 모델의 펼침 행 '계획'에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).":
+    "Enter plan values in each model's sub-row 'Plan' — Production from {a}, Sales from {b}. An empty cell means not entered (Production 0, Sales uses the greyed default).",
   "계획 값을 불러오지 못했습니다": "Could not load plan values",
   "계획 값 충돌": "Plan value conflict",
   "그사이 다른 사람이 같은 칸 {n}개를 고쳐 저장했습니다. 겹치지 않은 칸은 최신 내용에 그대로 합쳐집니다.": "Someone else changed and saved {n} of the same cells. Cells that do not overlap are merged into the latest content.",

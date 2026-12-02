@@ -1,12 +1,16 @@
-// KUFRI 생산판매계획 — 차량 데이터에서 월별 생산 · 입항 · 판매 · 재고를 계산해 매트릭스로 보여 준다(조회).
+// KUFRI 생산판매계획 — 차량 데이터와 계획 값에서 월별 생산 · 입항 · 판매 · 재고를 계산해 매트릭스로 보여 준다.
 // 계산은 domain/kufri.js, 차량 → 모델 행은 data/kufri-source.js, 표는 kufri-matrix.js. 기준값(마스터·설정)이 있어야 연다.
+// 계획 값(Production · Sales)은 "편집"을 눌러 넣고 "편집 종료"에서 저장한다(data/kufri-plan-store.js).
 import { mk, cssZoom } from "../lib/dom.js";
+import { ENV } from "../lib/config.js";
 import { tx } from "../app/i18n.js";
 import { openModal, closeModal, toast } from "../app/ui.js";
 import { baseDate } from "../app/base-date.js";
 import { loadVehicles } from "../data/vehicles.js";
 import { loadModelMaster } from "../data/masters.js";
 import { loadSettings, checkSettings, settingsFileName } from "../data/settings-store.js";
+import { loadPlan, savePlan, planFileName } from "../data/kufri-plan-store.js";
+import { PLAN_SIDES, MAX_PLAN, editableFrom, parsePlanValue, applyCells, cellOf, countCells, withoutCells } from "../domain/kufri-plan.js";
 import { buildKufri, cellVehicles } from "../data/kufri-source.js";
 import { stageClass } from "../data/columns.js";
 import { num } from "../app/charts.js";
@@ -17,6 +21,14 @@ import { openPublish } from "./kufri-publish.js";
 //   layout: 보기(model = 모델별, item = 항목별), year: 보여 줄 첫 해(그 해와 다음 해), vehicle: 차종 필터("" = 전체), q: 모델 검색,
 //   inactive: 보이는 기간에 생산·판매가 없는 모델도 보인다, open: 펼친 세부 행(두 보기가 같이 쓴다), collapsed: 접은 묶음
 const view = { layout: "model", year: "", vehicle: "", q: "", inactive: false, open: {}, collapsed: new Set() };
+
+// 계획 입력의 편집 상태. 화면을 옮겼다 돌아와도 저장 대기를 잃지 않게 화면 밖에 둔다.
+//   patch: 쪽(prod · sales) → 모델 행 key → 월 → 값(null = 미입력으로 되돌린다)
+//   base: patch 와 같은 칸의, 고치기 시작할 때 저장되어 있던 값(다른 사람과 같은 칸을 고쳤는지 가리는 데 쓴다)
+const edit = { on: false, saving: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} } };
+const pendingCount = () => PLAN_SIDES.reduce((n, side) => n + countCells(edit.patch[side]), 0);
+const resetEdit = () => Object.assign(edit, { on: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} } });
+const SIDE_LABEL = { prod: "Production", sales: "Sales" };
 
 const TOTAL_KEY = "__total";
 const sectionKey = (vehicle) => `__vehicle|${vehicle}`;
@@ -171,18 +183,52 @@ function legend() {
 }
 
 function build(root, data) {
-  const model = buildKufri({ vehicles: data.vehicles, models: data.models, settings: data.settings, today: baseDate() });
+  // 그 쪽의 계획 파일을 쓸 수 있는지(모양이 다르거나 환경이 다른 파일은 읽지도 쓰지도 않는다)
+  const usable = (side) => !data.plan[side].invalid && !data.plan[side].wrongEnv;
+  // 저장된 계획 값에 저장 대기 중인 입력을 얹어 계산한다. 입력할 때마다 다시 부른다
+  let model;
+  const compute = () => {
+    model = buildKufri({
+      vehicles: data.vehicles,
+      models: data.models,
+      settings: data.settings,
+      today: baseDate(),
+      plan: { prod: applyCells(data.plan.prod.cells, edit.patch.prod), sales: applyCells(data.plan.sales.cells, edit.patch.sales) },
+    });
+  };
+  compute();
   const years = [...new Set(model.months.map((month) => month.slice(0, 4)))];
   if (!years.includes(view.year)) view.year = years.includes(model.current.slice(0, 4)) ? model.current.slice(0, 4) : years[0];
   const vehicles = model.sections.map((section) => section.vehicle);
   if (!vehicles.includes(view.vehicle)) view.vehicle = "";
   const box = mk("div", { class: "kp" });
   let showLegend = false;
+  // 지금 그려진 표의 묶음과 모델 수(표를 그릴 때마다 바뀐다)
+  let bodies = [];
+  let counts = { shown: 0, hidden: 0 };
+  let bar = mk("span");
+  const setBar = () => {
+    bar.textContent = edit.on ? tx("저장 대기 {n}건 → '편집 종료' 시 저장", { n: num(pendingCount()) }) : "";
+  };
 
-  // 다시 그려도 표와 화면의 스크롤 위치를 그대로 둔다. toTop = 보기 · 연도 · 차종을 바꿔 표의 내용이 달라질 때는 표를 맨 위로
-  const draw = (toTop) => {
-    const before = box.querySelector(".kp-wrap");
-    const keep = { top: toTop ? 0 : before?.scrollTop ?? 0, left: before?.scrollLeft ?? 0, x: window.scrollX, y: window.scrollY };
+  // 편집 중인 표에 넘기는 것(kufri-matrix.js 의 options.edit)
+  const editOptions = () => {
+    const init = new Map(model.groups.map((group) => [group.key, group.result.salesInit]));
+    return {
+      sides: { prod: usable("prod"), sales: usable("sales") },
+      from: { prod: editableFrom("prod", model.current), sales: editableFrom("sales", model.current) },
+      isModel: (key) => init.has(key),
+      entered: (side, key, month) => {
+        const row = edit.patch[side][key];
+        return row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month);
+      },
+      pending: (side, key, month) => month in (edit.patch[side][key] ?? {}),
+      init: (key) => init.get(key),
+    };
+  };
+
+  // 표: 화면의 조건(연도 · 차종 · 검색 · 보기)과 지금의 계산 결과로 묶음을 만들어 그린다
+  const buildTable = () => {
     const nextYear = String(Number(view.year) + 1);
     const months = model.months.filter((month) => month.startsWith(view.year) || month.startsWith(nextYear));
     const term = view.q.trim().toLowerCase();
@@ -219,7 +265,7 @@ function build(root, data) {
     }
 
     // 묶음: 모델별 보기는 합계 · 모델마다, 항목별 보기는 행(Production 등)마다
-    const bodies =
+    bodies =
       view.layout === "item"
         ? ROWS.map((row) =>
             itemBody(
@@ -229,6 +275,38 @@ function build(root, data) {
             )
           )
         : cards.map((card) => modelBody(card, view.open));
+    counts = { shown: shownModels, hidden: hiddenModels };
+    return matrixTable(model, { months, bodies, limits: data.settings, collapsed: view.collapsed, edit: edit.on ? editOptions() : null });
+  };
+
+  // 입력한 값만 반영해 표를 다시 그린다(머리의 버튼은 그대로 둔다 — 입력칸을 벗어나며 누른 버튼이 사라지지 않게).
+  // 입력칸에 있던 커서는 같은 칸으로 돌려놓는다
+  const redrawTable = () => {
+    const before = box.querySelector(".kp-wrap");
+    if (!before) return;
+    const active = document.activeElement;
+    const focused = active?.matches?.("input.kp-in") && before.contains(active) ? { key: active.closest("tr").dataset.key, side: active.dataset.side, month: active.dataset.month } : null;
+    const keep = { top: before.scrollTop, left: before.scrollLeft };
+    const next = buildTable();
+    before.replaceWith(next);
+    next.scrollTop = keep.top;
+    next.scrollLeft = keep.left;
+    setBar();
+    if (!focused) return;
+    const again = [...next.querySelectorAll("input.kp-in")].find(
+      (input) => input.dataset.side === focused.side && input.dataset.month === focused.month && input.closest("tr").dataset.key === focused.key
+    );
+    if (again) {
+      again.focus();
+      again.select();
+    }
+  };
+
+  // 다시 그려도 표와 화면의 스크롤 위치를 그대로 둔다. toTop = 보기 · 연도 · 차종을 바꿔 표의 내용이 달라질 때는 표를 맨 위로
+  const draw = (toTop) => {
+    const before = box.querySelector(".kp-wrap");
+    const keep = { top: toTop ? 0 : before?.scrollTop ?? 0, left: before?.scrollLeft ?? 0, x: window.scrollX, y: window.scrollY };
+    const table = buildTable();
     const setCollapsed = (on) => {
       const anchor = firstVisible();
       for (const body of bodies) {
@@ -272,6 +350,28 @@ function build(root, data) {
       draw();
     });
     const loaded = data.loadedAt instanceof Date ? data.loadedAt.toLocaleTimeString() : "";
+    bar = mk("span", { class: "muted small" });
+    setBar();
+    const canEdit = usable("prod") || usable("sales");
+    const editButton = mk(
+      "button",
+      {
+        class: `btn sm${edit.on ? " primary" : ""}`,
+        type: "button",
+        disabled: edit.saving || !canEdit,
+        title: canEdit ? tx("Production · Sales 계획 값을 입력합니다.") : tx("계획 파일을 쓸 수 없어 입력할 수 없습니다."),
+        onclick: () => (edit.on ? finish() : startEdit()),
+      },
+      // 편집을 시작할 때는 계획 값을 다시 읽느라 잠깐 기다린다
+      edit.saving ? (edit.on ? tx("저장 중...") : tx("불러오는 중...")) : edit.on ? tx("편집 종료") : tx("편집")
+    );
+    // 저장된 계획 값이 언제 · 누구의 것인지
+    const savedText = (side) => {
+      const state = data.plan[side];
+      if (state.missing) return tx("저장된 값 없음");
+      const at = state.modifiedAt ? new Date(state.modifiedAt).toLocaleString() : "";
+      return [at, state.modifiedBy].filter(Boolean).join(" · ") || tx("저장됨");
+    };
 
     box.replaceChildren(
       mk(
@@ -281,13 +381,22 @@ function build(root, data) {
           "div",
           { class: "card-h" },
           mk("h2", null, tx("KUFRI 생산판매계획")),
-          mk("span", { class: "desc" }, tx("당월 {m} · 차량 데이터에서 계산한 값입니다(계획 입력은 아직 없습니다)", { m: model.current })),
+          mk("span", { class: "desc" }, tx("당월 {m} · 차량 데이터와 계획 값으로 계산한 값입니다", { m: model.current })),
           mk("span", { class: "spacer" }),
+          bar,
+          editButton,
+          edit.on ? mk("button", { class: "btn sm", type: "button", disabled: edit.saving, onclick: cancel }, tx("변경 취소")) : null,
           mk("span", { class: "muted small" }, loaded ? tx("List 를 읽은 시각 {t}", { t: loaded }) : ""),
-          mk("button", { class: "btn sm", type: "button", onclick: () => load(root, true) }, tx("새로 고침")),
+          mk("button", { class: "btn sm", type: "button", disabled: edit.on, onclick: () => load(root, true) }, tx("새로 고침")),
           mk(
             "button",
-            { class: "btn sm", type: "button", title: tx("마감월의 수치를 Executive KUFRI 에 발행합니다. 월말 마감을 하면 같이 발행됩니다."), onclick: () => openPublish(data.vehicles) },
+            {
+              class: "btn sm",
+              type: "button",
+              disabled: edit.on,
+              title: tx("마감월의 수치를 Executive KUFRI 에 발행합니다. 월말 마감을 하면 같이 발행됩니다."),
+              onclick: () => openPublish(data.vehicles),
+            },
             tx("발행")
           ),
           mk(
@@ -304,6 +413,24 @@ function build(root, data) {
           )
         ),
         showLegend ? legend() : null,
+        mk(
+          "p",
+          { class: "muted small kp-plan-info" },
+          `${tx("계획 값")} — ${PLAN_SIDES.map((side) => `${SIDE_LABEL[side]}: ${savedText(side)}`).join(" / ")}`
+        ),
+        PLAN_SIDES.filter((side) => !usable(side)).map((side) =>
+          mk("p", { class: "error small" }, tx("{s} 계획 파일({f})의 형식이나 환경이 맞지 않아 읽지 않았습니다. 그 계획은 입력할 수 없습니다.", { s: SIDE_LABEL[side], f: planFileName(side) }))
+        ),
+        edit.on
+          ? mk(
+              "div",
+              { class: "callout" },
+              tx("Production 계획은 모델의 Production 펼침 행 '계획'에 {a} 부터, Sales 계획은 모델의 Sales 행에 {b} 부터 넣습니다. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).", {
+                a: editableFrom("prod", model.current),
+                b: editableFrom("sales", model.current),
+              })
+            )
+          : null,
         mk(
           "div",
           { class: "kp-bar" },
@@ -327,9 +454,9 @@ function build(root, data) {
             inactive,
             " ",
             tx("생산·판매 계획 없는 모델 표시"),
-            hiddenModels && !view.inactive ? ` ${tx("(숨김 {n})", { n: num(hiddenModels) })}` : ""
+            counts.hidden && !view.inactive ? ` ${tx("(숨김 {n})", { n: num(counts.hidden) })}` : ""
           ),
-          mk("span", { class: "muted small" }, tx("모델 {n}개 표시", { n: num(shownModels) }))
+          mk("span", { class: "muted small" }, tx("모델 {n}개 표시", { n: num(counts.shown) }))
         ),
         mk(
           "div",
@@ -345,7 +472,7 @@ function build(root, data) {
               )
             : null
         ),
-        matrixTable(model, { months, bodies, limits: data.settings, collapsed: view.collapsed }),
+        table,
         mk(
           "p",
           { class: "muted small kp-foot" },
@@ -401,6 +528,233 @@ function build(root, data) {
     const rest = now.getBoundingClientRect().top - anchor.top;
     if (Math.abs(rest) > 1) window.scrollBy(0, rest);
   }
+
+  // ---- 계획 입력 ----
+  // 칸의 값을 저장 대기에 올린다. 저장되어 있는 값과 같아지면 대기에서 뺀다
+  const stage = (side, key, month, value) => {
+    const saved = cellOf(data.plan[side].cells, key, month);
+    const row = (edit.patch[side][key] ??= {});
+    const before = (edit.base[side][key] ??= {});
+    if (!(month in before)) before[month] = saved;
+    if (value === saved) {
+      delete row[month];
+      delete before[month];
+    } else row[month] = value;
+    if (!Object.keys(row).length) delete edit.patch[side][key];
+    if (!Object.keys(before).length) delete edit.base[side][key];
+  };
+
+  // 편집을 시작한다: 그사이 다른 사람이 저장했을 수 있으므로 계획 값을 다시 읽는다
+  async function startEdit() {
+    if (edit.saving) return;
+    edit.saving = true;
+    draw();
+    try {
+      data.plan = await loadPlan({ refresh: true });
+      edit.on = usable("prod") || usable("sales");
+      // Production 계획의 입력칸은 펼침 행에 있다
+      if (edit.on && usable("prod")) view.open.prod = true;
+    } catch (err) {
+      console.error(err);
+      toast(tx("계획 값을 불러오지 못했습니다"), `${err.status ?? ""} ${err.message ?? ""}`.trim());
+    } finally {
+      edit.saving = false;
+      if (root.isConnected) {
+        compute();
+        draw();
+      }
+    }
+  }
+
+  const leave = () => {
+    resetEdit();
+    compute();
+    draw();
+  };
+
+  // 두 사람이 같은 칸을 고쳤다: 그 칸만 보여 주고 어느 값을 남길지 묻는다
+  function openConflict(overlaps) {
+    const labelOf = new Map(model.groups.map((group) => [group.key, group.label]));
+    const shown = (value) => (value == null ? tx("미입력") : num(value));
+    openModal(
+      tx("계획 값 충돌"),
+      [
+        mk("p", null, tx("그사이 다른 사람이 같은 칸 {n}개를 고쳐 저장했습니다. 겹치지 않은 칸은 최신 내용에 그대로 합쳐집니다.", { n: num(overlaps.length) })),
+        mk(
+          "table",
+          { class: "tbl compact" },
+          mk("thead", null, mk("tr", null, mk("th", null, tx("구분")), mk("th", null, "Model"), mk("th", null, tx("월")), mk("th", { class: "num" }, tx("저장된 값")), mk("th", { class: "num" }, tx("내 값")))),
+          mk(
+            "tbody",
+            null,
+            overlaps.map((cell) =>
+              mk(
+                "tr",
+                null,
+                mk("td", null, SIDE_LABEL[cell.side]),
+                mk("td", null, labelOf.get(cell.key) ?? cell.key),
+                mk("td", { class: "mono" }, cell.month),
+                mk("td", { class: "num" }, shown(cell.theirs)),
+                mk("td", { class: "num" }, shown(cell.mine))
+              )
+            )
+          )
+        ),
+      ],
+      [
+        mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("계속 편집")),
+        mk(
+          "button",
+          {
+            class: "btn",
+            type: "button",
+            onclick: () => {
+              closeModal();
+              // 겹친 칸의 내 입력을 버리고 나머지를 저장한다
+              for (const side of PLAN_SIDES) {
+                const own = overlaps.filter((cell) => cell.side === side);
+                edit.patch[side] = withoutCells(edit.patch[side], own);
+                edit.base[side] = withoutCells(edit.base[side], own);
+              }
+              if (pendingCount()) save(false);
+              else {
+                leave();
+                toast(tx("계획 저장"), tx("겹친 칸은 저장된 값을 그대로 두었습니다."));
+              }
+            },
+          },
+          tx("저장된 값 유지")
+        ),
+        mk(
+          "button",
+          {
+            class: "btn primary",
+            type: "button",
+            onclick: () => {
+              closeModal();
+              save(true);
+            },
+          },
+          tx("내 값으로 저장")
+        ),
+      ]
+    );
+  }
+
+  // 저장 대기를 쪽마다 저장한다. mine = 다른 사람과 겹친 칸도 내 값으로 쓴다
+  async function save(mine) {
+    if (edit.saving) return;
+    edit.saving = true;
+    draw();
+    const overlaps = [];
+    const failures = [];
+    let savedCells = 0;
+    let merged = false;
+    try {
+      for (const side of PLAN_SIDES) {
+        const cells = countCells(edit.patch[side]);
+        if (!cells) continue;
+        const res = await savePlan(side, edit.patch[side], { base: edit.base[side], mine });
+        if (res.ok) {
+          savedCells += cells;
+          merged ||= res.merged;
+          edit.patch[side] = {};
+          edit.base[side] = {};
+        } else if (res.overlaps.length) overlaps.push(...res.overlaps.map((cell) => ({ ...cell, side })));
+        else failures.push(`${planFileName(side)}: ${res.code === "unavailable" ? tx("쓸 수 없는 파일입니다") : res.code}`);
+      }
+    } catch (err) {
+      console.error(err);
+      failures.push(`${err.status ?? ""} ${err.message ?? ""}`.trim());
+    } finally {
+      edit.saving = false;
+    }
+    // 저장하는 동안 최신 내용을 다시 읽었을 수 있다
+    data.plan = await loadPlan().catch(() => data.plan);
+    if (!pendingCount()) resetEdit();
+    if (!root.isConnected) return;
+    compute();
+    draw();
+    if (savedCells) toast(tx("계획 저장"), merged ? tx("{n}칸 · 그사이 저장된 다른 사람의 변경과 합쳤습니다.", { n: num(savedCells) }) : tx("{n}칸", { n: num(savedCells) }));
+    if (failures.length) toast(tx("저장 실패"), failures.join(" / "));
+    if (overlaps.length) openConflict(overlaps);
+  }
+
+  function finish() {
+    if (!pendingCount()) {
+      leave();
+      return;
+    }
+    openModal(
+      tx("계획 저장"),
+      [
+        mk("p", null, tx("계획 값 {n}칸의 수정을 저장합니다.", { n: num(pendingCount()) })),
+        PLAN_SIDES.filter((side) => countCells(edit.patch[side])).map((side) =>
+          mk("p", { class: "muted small" }, `${SIDE_LABEL[side]} ${tx("{n}칸", { n: num(countCells(edit.patch[side])) })} → (${ENV.label}) ${planFileName(side)}`)
+        ),
+      ],
+      [
+        mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("취소")),
+        mk(
+          "button",
+          {
+            class: "btn primary",
+            type: "button",
+            onclick: () => {
+              closeModal();
+              save(false);
+            },
+          },
+          tx("저장")
+        ),
+      ]
+    );
+  }
+
+  function cancel() {
+    if (!pendingCount()) {
+      leave();
+      return;
+    }
+    openModal(
+      tx("변경 취소"),
+      mk("p", null, tx("저장 대기 {n}건을 버리고 편집을 끝냅니다. 저장된 값은 바뀌지 않습니다.", { n: num(pendingCount()) })),
+      [
+        mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("계속 편집")),
+        mk(
+          "button",
+          {
+            class: "btn primary",
+            type: "button",
+            onclick: () => {
+              closeModal();
+              leave();
+            },
+          },
+          tx("변경 버리기")
+        ),
+      ]
+    );
+  }
+
+  // 입력칸의 값이 바뀌었다(칸을 벗어나거나 Enter). 표는 커서가 다음 칸에 자리 잡은 뒤에 다시 그린다
+  box.addEventListener("change", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.classList.contains("kp-in") || !edit.on) return;
+    const key = input.closest("tr").dataset.key;
+    const { side, month } = input.dataset;
+    const parsed = parsePlanValue(input.value);
+    if (parsed.error) {
+      toast(tx("입력 불가"), tx("계획 값은 0 ~ {n} 의 정수입니다.", { n: num(MAX_PLAN) }));
+      const row = edit.patch[side][key];
+      input.value = (row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month)) ?? "";
+      return;
+    }
+    stage(side, key, month, parsed.value);
+    compute();
+    setBar();
+    setTimeout(redrawTable, 0);
+  });
 
   box.addEventListener("click", (event) => {
     const linked = event.target.closest("td.lnk[data-href]");
@@ -458,7 +812,13 @@ async function load(root, refresh) {
   message(root, tx("차량 데이터를 불러오는 중..."));
   const retry = () => load(root, true);
   try {
-    const [vehicleData, models, settings] = await Promise.all([loadVehicles({ refresh }), loadModelMaster({ refresh }), loadSettings({ refresh })]);
+    // 저장 대기 중인 입력이 있으면 계획 값은 다시 읽지 않는다(편집을 시작할 때 읽은 것을 기준으로 겹침을 가린다)
+    const [vehicleData, models, settings, plan] = await Promise.all([
+      loadVehicles({ refresh }),
+      loadModelMaster({ refresh }),
+      loadSettings({ refresh }),
+      loadPlan({ refresh: refresh && !pendingCount() }),
+    ]);
     if (!root.isConnected) return; // 불러오는 동안 다른 화면으로 옮겨 갔다
     // 기준값이 없거나 형식이 맞지 않으면 계산하지 않는다
     if (settings.missing) {
@@ -469,13 +829,20 @@ async function load(root, refresh) {
       message(root, tx("기준값에 형식이 맞지 않는 항목이 있어 계산할 수 없습니다. 기준값 탭에서 확인하세요."), true, retry, true);
       return;
     }
-    build(root, { vehicles: vehicleData.vehicles, loadedAt: vehicleData.loadedAt, models, settings: settings.data });
+    build(root, { vehicles: vehicleData.vehicles, loadedAt: vehicleData.loadedAt, models, settings: settings.data, plan });
   } catch (err) {
     console.error(err);
     if (!root.isConnected) return;
     message(root, `${tx("차량 데이터를 불러오지 못했습니다.")} ${err.status ?? ""} ${err.message ?? ""}`, true, retry);
   }
 }
+
+// 저장 대기가 있는 채로 창을 닫거나 새로 고치면 브라우저가 한 번 묻는다.
+window.addEventListener("beforeunload", (event) => {
+  if (!pendingCount()) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 
 export const kufriPage = {
   render(root) {

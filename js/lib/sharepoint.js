@@ -99,17 +99,21 @@ export async function ensureFolder(parentPath, name) {
 const filePathOf = async (filePath) =>
   `/drives/${await getDriveId()}/root:/${filePath.split("/").map(encodeURIComponent).join("/")}`;
 
+// 파일 항목에서 마지막으로 저장한 시각과 사람
+const modifiedOf = (item) => ({ modifiedAt: item?.lastModifiedDateTime ?? "", modifiedBy: item?.lastModifiedBy?.user?.displayName ?? "" });
+
 /**
  * 문서 라이브러리의 JSON 파일을 읽는다.
  * @param {string} filePath 기본 문서 라이브러리 기준 경로
- * @returns {Promise<{data: any, etag: string}|null>} 파일이 없으면 null. etag 는 저장할 때 충돌 확인에 쓴다
+ * @returns {Promise<{data: any, etag: string, modifiedAt: string, modifiedBy: string}|null>} 파일이 없으면 null.
+ *   etag 는 저장할 때 충돌 확인에 쓴다. modifiedAt · modifiedBy = 마지막으로 저장한 시각과 사람(받지 못하면 빈 글)
  */
 export async function readJsonFile(filePath) {
   const itemPath = await filePathOf(filePath);
   const urlOf = (it) => it["@microsoft.graph.downloadUrl"] ?? it["@content.downloadUrl"];
   let item;
   try {
-    item = await gfetch(`${itemPath}?$select=id,eTag,content.downloadUrl`, { name: "readJsonFile.item" });
+    item = await gfetch(`${itemPath}?$select=id,eTag,lastModifiedDateTime,lastModifiedBy,content.downloadUrl`, { name: "readJsonFile.item" });
     if (!urlOf(item)) item = await gfetch(itemPath, { name: "readJsonFile.itemFull" });
   } catch (err) {
     if (err.status === 404) return null;
@@ -120,7 +124,7 @@ export async function readJsonFile(filePath) {
   // 사전 인증 주소라 Authorization 헤더를 붙이지 않는다.
   const res = await fetch(downloadUrl);
   if (!res.ok) throw new Error(`파일 내려받기 실패 (${res.status})`);
-  return { data: await res.json(), etag: item.eTag ?? "" };
+  return { data: await res.json(), etag: item.eTag ?? "", ...modifiedOf(item) };
 }
 
 /**
@@ -128,7 +132,7 @@ export async function readJsonFile(filePath) {
  * @param {string} filePath 기본 문서 라이브러리 기준 경로
  * @param {object} data
  * @param {string} [etag] 읽을 때 받은 값. 주면 그사이 파일이 바뀌었을 때 쓰지 않고 412 오류가 난다
- * @returns {Promise<{etag: string}>}
+ * @returns {Promise<{etag: string, modifiedAt: string, modifiedBy: string}>}
  */
 export async function writeJsonFile(filePath, data, etag) {
   const item = await gfetch(`${await filePathOf(filePath)}:/content`, {
@@ -137,7 +141,7 @@ export async function writeJsonFile(filePath, data, etag) {
     headers: etag ? { "If-Match": etag } : {},
     name: "writeJsonFile",
   });
-  return { etag: item?.eTag ?? "" };
+  return { etag: item?.eTag ?? "", ...modifiedOf(item) };
 }
 
 /**

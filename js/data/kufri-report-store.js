@@ -3,6 +3,7 @@
 //   파일: kufri-report.<환경>.<YYYY-MM>-closing.r<번호>.json(마감월 뒤에 마감 표시) — 다시 발행하면 번호가 올라가고 앞의 것은 그대로 남는다(이력).
 //   Modify 폴더의 "KUFRI Report/<연도>" 폴더에 쓰고 R-Download 폴더의 같은 이름 폴더에 복사한다. 화면은 R-Download 것을 읽는다.
 //   발행본에는 차량 한 대씩의 정보는 넣지 않는다(모델별 대수와 월별 계산 결과만).
+//   계산에 쓴 계획 값(발행할 때 저장되어 있던 Production · Sales 계획)도 같이 남긴다 — 그 시점의 계획을 다시 볼 수 있게.
 // 누가 · 언제 저장했는지는 SharePoint 의 수정한 사람 · 버전 기록에 남는다.
 import { listFolder, ensureFolder, readJsonFile, writeJsonFile } from "../lib/sharepoint.js";
 import { SHAREPOINT, ENV_NAME } from "../lib/config.js";
@@ -118,15 +119,16 @@ export function loadReport(month, revision) {
  * @param {object} source.settings 기준값
  * @param {string} source.month 마감월 "YYYY-MM"
  * @param {string} source.publishedAt 발행한 날 "YYYY-MM-DD"
+ * @param {{prod?: object, sales?: object}} [source.plan] 계획 값(모델 행 key → 월 → 수량). 계산에 쓰고 발행본에 그대로 남긴다
  * @returns {{report: object, checks: {statusStock: number, flowStock: number, mismatched: object[], early: object[]}}}
  *   report = 발행본(번호는 저장할 때 붙인다).
  *   checks.statusStock = 상태가 Bonded Stock · OH Stock 인 대수(D), flowStock = KUFRI 표의 마감월 OH Stock,
  *   mismatched = 둘 중 한쪽에만 들어간 차량, early = 상태는 In Production 인데 PM 이 마감월보다 뒤인 차량
  *   (다음 달의 상태 갱신이 먼저 반영됐다 — 월말에는 Ordered(Fixed) 였을 수 있다)
  */
-export function buildReport({ vehicles, models, settings, month, publishedAt }) {
+export function buildReport({ vehicles, models, settings, month, publishedAt, plan }) {
   const baseDate = reportBaseDate(month);
-  const model = buildKufri({ vehicles, models, settings, today: baseDate });
+  const model = buildKufri({ vehicles, models, settings, today: baseDate, plan });
   const at = model.months.indexOf(month);
 
   const mismatched = [];
@@ -167,6 +169,8 @@ export function buildReport({ vehicles, models, settings, month, publishedAt }) 
     planFrom: model.planFrom,
     fixedProduction: fixedPm.length ? { from: fixedPm.reduce((a, b) => (a < b ? a : b)), to: fixedPm.reduce((a, b) => (a > b ? a : b)) } : null,
     groups,
+    // 계산에 쓴 계획 값의 원본(사람이 넣은 칸만. 비워 둔 칸의 초기값은 들어 있지 않다)
+    plan: { prod: plan?.prod ?? {}, sales: plan?.sales ?? {} },
   };
   return {
     report,

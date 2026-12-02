@@ -11,6 +11,7 @@ import { num } from "../app/charts.js";
 import { addMonths, monthOf } from "../domain/dates.js";
 import { loadModelMaster } from "../data/masters.js";
 import { loadSettings, checkSettings } from "../data/settings-store.js";
+import { loadPlan, planCells } from "../data/kufri-plan-store.js";
 import { buildReport, saveReport, nextRevision, reportFileName, reportFolders } from "../data/kufri-report-store.js";
 
 const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponent(v.commission_no)).join(",")}`;
@@ -20,13 +21,15 @@ const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponen
  * @param {object[]} vehicles 차량 목록
  * @param {string} month 마감월
  * @returns {Promise<{report: object, checks: object, revision: number} | {skip: string}>}
- *   skip = 발행할 수 없는 까닭(기준값 파일이 없거나 형식이 맞지 않는다)
+ *   skip = 발행할 수 없는 까닭(기준값 파일이 없거나 형식이 맞지 않는다, 계획 파일을 쓸 수 없다)
  */
 export async function prepareReport(vehicles, month) {
-  const [models, settings] = await Promise.all([loadModelMaster(), loadSettings()]);
+  // 계획 값은 저장되어 있는 최신 내용으로 계산한다(다른 사람이 그사이 저장했을 수 있다)
+  const [models, settings, plan] = await Promise.all([loadModelMaster(), loadSettings(), loadPlan({ refresh: true })]);
   if (settings.missing) return { skip: tx("기준값 파일이 없습니다.") };
   if (!settings.data || settings.wrongEnv || checkSettings(settings.data).length) return { skip: tx("기준값에 형식이 맞지 않는 항목이 있습니다.") };
-  const built = buildReport({ vehicles, models, settings: settings.data, month, publishedAt: baseDate() });
+  if (plan.prod.invalid || plan.prod.wrongEnv || plan.sales.invalid || plan.sales.wrongEnv) return { skip: tx("계획 파일의 형식이 맞지 않습니다.") };
+  const built = buildReport({ vehicles, models, settings: settings.data, month, publishedAt: baseDate(), plan: planCells(plan) });
   return { ...built, revision: await nextRevision(month) };
 }
 

@@ -233,6 +233,46 @@
 .kp-tbl tr.kp-subrow td.plan {
   color: var(--kp-prod-ink);
 }
+/* 편집 중의 계획 입력칸: 점선 테두리는 그 행의 표식색, 글자는 그 행의 글자색. 저장 대기인 칸은 바탕을 칠한다 */
+.kp-tbl td.edit {
+  padding: 1px 2px;
+}
+.kp-in {
+  /* 칸을 채우기만 하고 열 너비 · 줄 높이를 늘리지 않는다(편집을 켜도 표의 모양이 그대로다) */
+  display: block;
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+  height: 20px;
+  padding: 0 3px;
+  border: 1px dashed var(--kp-prod-dot);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--kp-prod-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kp-tbl tr.kp-r-sal .kp-in {
+  border-color: var(--kp-sal-dot);
+  color: var(--kp-sal-ink);
+}
+.kp-in::placeholder {
+  color: var(--kp-faint);
+  font-weight: 400;
+}
+.kp-in:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-style: solid;
+}
+.kp-in.pend {
+  background: #fff8e1;
+}
+.kp-plan-info {
+  margin: 0 0 8px;
+}
 /* 참고로만 보여 주는 칸 */
 .kp-tbl td.ref {
   font-style: italic;

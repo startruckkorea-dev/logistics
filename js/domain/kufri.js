@@ -6,12 +6,14 @@
 // 차량의 구분(Current Status)
 //   실적       : In Production 이후(생산됨). PM 월의 Production 실적이다
 //   확정       : Ordered(Fixed)
-//   Changeable : Ordered(Changeable). 계획 값이 이 수량을 포함하므로 계획 구간에서는 참고로만 보여 준다
-//   그 밖      : Ordered(Dummy) 는 세지 않는다. Cancelled · Rejected 는 부르는 쪽이 미리 뺀다
+//   Changeable : Ordered(Changeable). 모델이 정해진 실제 오더라 언제나 센다
+//   Dummy      : Ordered(Dummy). 계획 값이 이 수량을 포함하므로 어디에도 더하지 않고 참고로만 보여 준다(prodDummy).
+//                업무상 계획 구간에만 있다(확정 구간에 있더라도 세지 않는다)
+//   그 밖      : Cancelled · Rejected 는 부르는 쪽이 미리 뺀다
 //
 // 구간(Production)
 //   확정 구간 : 당월의 다음 달까지.  합계 = 실적 + 확정 + Changeable (계획 값은 쓰지 않는다)
-//   계획 구간 : 다다음 달부터.       합계 = 실적 + 확정 + 계획 값
+//   계획 구간 : 다다음 달부터.       합계 = 실적 + 확정 + Changeable + 계획 값
 // Sales 는 전달까지 실적, 당월부터 계획(비어 있으면 초기값).
 //
 // 지난 달에는 실적만 남긴다: 선적 기록(Invoice)이 없는 차량의 In Transit 과, 아직 들어오지 않은 차량의 추정 입항은
@@ -31,22 +33,23 @@ export const firstPlanMonth = (current) => addMonths(current, 2);
 
 /**
  * 차량의 구분.
- * @returns {"actual"|"fixed"|"changeable"|null} null = 계산에 넣지 않는 차량
+ * @returns {"actual"|"fixed"|"changeable"|"dummy"|null} null = 계산에 넣지 않는 차량. dummy 는 참고로만 보여 준다
  */
 export function vehicleKind(status) {
   if (PRODUCED.includes(status)) return "actual";
   if (status === STATUS.ORDERED_FIXED) return "fixed";
   if (status === STATUS.ORDERED_CHANGEABLE) return "changeable";
+  if (status === STATUS.ORDERED_DUMMY) return "dummy";
   return null;
 }
 
 /**
  * 차량 한 대가 표의 어디에 들어가는지. 계산과 칸의 차량 목록이 같이 쓴다.
  * @param {{status, pm, arrival, invoice, lead, unassigned}} v computeModel 의 차량
- * @param {string} planFrom 계획 구간이 시작하는 달
+ * @param {string} planFrom 계획 구간이 시작하는 달(지금은 쓰지 않는다)
  * @param {string} current 당월
  * @returns {null|{kind, counted: boolean, arrival: string, arrivalActual: boolean, group: "assigned"|"open"|"carried", transit: null|{from: string, includeFrom: boolean, actual: boolean, notBefore?: string}}}
- *   null = 계산에 넣지 않는 차량. counted = Arrival · In Transit · Invoice · Sales 에 넣는다(계획 구간의 Changeable 과 PM 없는 Changeable 은 넣지 않는다).
+ *   null = 계산에 넣지 않는 차량. counted = Production 합계 · Arrival · In Transit · Invoice · Sales 에 넣는다(Dummy 는 넣지 않는다 — 계획 수량이 대신 들어간다).
  *   arrival = 입항월. 실제 도착 정보가 있으면 그 달(arrivalActual), 없으면 생산월 + 리드타임으로 추정한다.
  *     아직 들어오지 않은 차량의 추정 입항월이 당월보다 앞이면 당월로 본다(들어왔어야 할 달에 들어오지 못한 차량은 당월로 넘어온다).
  *     다만 미배정 이월 차량은 선박도 없어 당월에 들어올 수 없으므로, 당월과 다음 달에는 운송 중이고 그 다음 달에 입항하는 것으로 본다.
@@ -57,7 +60,7 @@ export function vehicleKind(status) {
 export function placeVehicle(v, planFrom, current) {
   const kind = vehicleKind(v.status);
   if (!kind) return null;
-  const counted = !(kind === "changeable" && (!v.pm || v.pm >= planFrom));
+  const counted = kind !== "dummy";
   let group = "assigned";
   if (v.unassigned) group = v.pm && addMonths(v.pm, v.lead) < current ? "carried" : "open";
   let arrival = "";
@@ -126,7 +129,7 @@ function coverage(stock, sales) {
  * @param {Record<string, number>} [input.salesPlan] 월 → Sales 계획 값
  * @param {"avg6"|"avg3"|"zero"} [input.salesInitRule]
  * @returns {object} 월별 배열(months 와 같은 길이):
- *   prodActual · prodFixed · prodChangeable · prodPlan(계획 구간의 계획 값) · prodPlanLeft(확정 구간에 남아 있는 계획 값, 계산에 쓰지 않는다) · prod(합계),
+ *   prodActual · prodFixed · prodChangeable · prodDummy(참고, 합계에 없다) · prodPlan(계획 구간의 계획 값) · prodPlanLeft(확정 구간에 남아 있는 계획 값, 계산에 쓰지 않는다) · prod(합계),
  *   invoice, arrActual(실제 도착 정보) · arrCalc(생산월 + 리드타임 산출) · arr,
  *   arrCalc 와 itCalc 를 구분으로 나눈 것: …Assigned(선박 배정) · …Open(미배정) · …Carried(미배정 이월) · …Plan(계획 수량),
  *   salesActual · salesPast(전달까지의 실적) · salesPlanned(당월부터의 계획) · sales,
@@ -146,6 +149,7 @@ export function computeModel(input) {
   const prodActual = zeros(n);
   const prodFixed = zeros(n);
   const prodChangeable = zeros(n);
+  const prodDummy = zeros(n);
   const invoice = zeros(n);
   const arrActual = zeros(n);
   const arrCalc = zeros(n);
@@ -170,10 +174,11 @@ export function computeModel(input) {
     if (v.pm && index[v.pm] != null) {
       if (place.kind === "actual") prodActual[index[v.pm]]++;
       else if (place.kind === "fixed") prodFixed[index[v.pm]]++;
-      else prodChangeable[index[v.pm]]++;
+      else if (place.kind === "changeable") prodChangeable[index[v.pm]]++;
+      else prodDummy[index[v.pm]]++;
     }
-    if (!v.pm) skipped.noPm++;
     if (!place.counted) continue;
+    if (!v.pm) skipped.noPm++;
 
     if (v.invoice && index[v.invoice] != null) invoice[index[v.invoice]]++;
     if (v.sales) {
@@ -204,7 +209,8 @@ export function computeModel(input) {
     pipes.push([{ from: month, includeFrom: false, actual: false }, arrival, quantity, "plan"]);
   });
 
-  const prod = months.map((month, i) => prodActual[i] + prodFixed[i] + (month < planFrom ? prodChangeable[i] : prodPlan[i]));
+  // 계획 값(prodPlan)은 계획 구간에만 들어 있다. Dummy 는 계획 값에 포함된 수량이라 더하지 않는다
+  const prod = months.map((_, i) => prodActual[i] + prodFixed[i] + prodChangeable[i] + prodPlan[i]);
   const arr = arrActual.map((value, i) => value + arrCalc[i]);
 
   const salesInit = salesInitOf(vehicles, current, input.salesInitRule ?? "zero");
@@ -254,7 +260,7 @@ export function computeModel(input) {
   const it = itActual.map((value, i) => value + itCalc[i]);
 
   return {
-    prodActual, prodFixed, prodChangeable, prodPlan, prodPlanLeft, prod,
+    prodActual, prodFixed, prodChangeable, prodDummy, prodPlan, prodPlanLeft, prod,
     invoice, arrActual, arrCalc, arr, salesActual, salesPast, salesPlanned, sales, ohActual, ohCalc, oh, itActual, itCalc, it,
     ...byGroup,
     cover: coverage(oh, sales),
@@ -266,7 +272,7 @@ export function computeModel(input) {
 
 /** 월별 배열로 된 결과의 이름(합계를 내거나 결과를 저장할 때 쓴다). 재고월수는 이 값들로 다시 계산한다 */
 export const SUM_KEYS = [
-  "prodActual", "prodFixed", "prodChangeable", "prodPlan", "prodPlanLeft", "prod",
+  "prodActual", "prodFixed", "prodChangeable", "prodDummy", "prodPlan", "prodPlanLeft", "prod",
   "invoice", "arrActual", "arrCalc", "arr", "salesActual", "salesPast", "salesPlanned", "sales", "ohActual", "ohCalc", "oh", "itActual", "itCalc", "it",
   ...Object.values(CALC_GROUPS).flatMap((suffix) => [`arrCalc${suffix}`, `itCalc${suffix}`]),
 ];

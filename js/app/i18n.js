@@ -344,7 +344,7 @@ const DICTIONARY = {
   "미배정 = Vessel 이 없는 선적 전 오더 (PM + 리드타임(월)의 달) · 미배정 이월 = 그 달이 당월보다 앞인 오더 (당월 + 2개월에 둔다)": "Unassigned = orders not yet shipped with no Vessel (month of PM + lead time) · Carried over = orders whose month is before the current month (placed two months after the current month)",
   "미배정 · 미배정 이월 셀 클릭 → 그 차량의 Logistics 목록. 월 Total 은 미배정을 포함한 그 달 전체.": "Click an Unassigned or Carried-over cell → Logistics list of those vehicles. A month Total includes unassigned vehicles.",
   "Arrival 과 OH Stock 은 입항(ATA) 기준입니다. TSC 입고일이나 Current Status 의 OH Stock(통관 후)과 다릅니다. 입항월 = ATA → ETA 선사 → Pl. arrival(실제 도착 정보), 없으면 PM + 리드타임(산출).": "Arrival and OH Stock are by port arrival (ATA). They differ from the TSC arrival date and from the Current Status 'OH Stock' (after customs). Arrival month = ATA → carrier ETA → Pl. arrival (actual arrival info), otherwise PM + lead time (calculated).",
-  "산출의 구분: 선박 배정 = Vessel 이 있는 차량, 미배정 = Vessel 이 없는 선적 전 차량, 미배정 이월 = 미배정 중 PM + 리드타임이 당월보다 앞인 차량(선적·입항의 미배정 이월과 같은 기준), 계획 = 계획 수량.": "Calculated values are split into: vessel assigned = vehicles with a Vessel; unassigned = vehicles not yet shipped with no Vessel; carried over = unassigned vehicles whose PM + lead time is before the current month (same rule as Shipping & Arrival); plan = plan quantities.",
+  "산출의 구분: 미배정 = Vessel 이 없는 선적 전 차량, 미배정 이월 = 미배정 중 PM + 리드타임이 당월보다 앞인 차량(선적·입항의 미배정 이월과 같은 기준), 계획 = 계획 수량. In Transit 의 선박 배정 = 미배정이 아닌데 Invoice 가 없는 차량. Arrival 의 도착일 없음 = 미배정이 아닌데 도착 날짜가 없는 차량(있을 때만 보입니다).": "Calculated groups: Unassigned = not yet shipped and no vessel, Unassigned carried over = unassigned with PM + lead time before the current month (same rule as Shipping), Plan = plan quantity. In Transit 'vessel assigned' = not unassigned but no invoice. Arrival 'no arrival date' = not unassigned but no arrival date (shown only when present).",
   "미배정 이월 차량은 당월과 다음 달에는 운송 중, 그 다음 달에 입항하는 것으로 봅니다.": "Carried-over unassigned vehicles are counted as in transit for the current and next month, and as arriving the month after.",
   // KUFRI 발행 · Executive KUFRI
   "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다.": "The colour basis for stock level cells. Also shown under Stock level criteria in Executive KUFRI.",
@@ -431,8 +431,8 @@ const DICTIONARY = {
   "PM 없음": "No PM",
   "합계": "Total",
   "Rejected 차량이 없습니다.": "No Rejected vehicles.",
-  "Production 은 PM 월 기준입니다. 실적 = In Production 이후 상태, 확정 = Ordered(Fixed), Changeable = Ordered(Changeable). Ordered(Dummy) · Cancelled · Rejected 와 PM 이 없는 차량은 세지 않습니다.": "Production is by PM month. Actual = In Production and later, Confirmed = Ordered(Fixed), Changeable = Ordered(Changeable). Ordered(Dummy), Cancelled, Rejected and vehicles without a PM are not counted.",
-  "Production 합계: 다음 달까지 = 실적 + 확정 + Changeable, 다다음 달부터 = 실적 + 확정 + 계획. 다다음 달부터의 Changeable 은 계획 값에 포함된 수량이라 참고로만 보여 줍니다.": "Production total: through next month = actual + confirmed + Changeable; from the month after next = actual + confirmed + plan. Changeable from the month after next is already included in the plan value, so it is shown for reference only.",
+  "Production 은 PM 월 기준입니다. 실적 = In Production 이후 상태, 확정 = Ordered(Fixed), Changeable = Ordered(Changeable), Dummy = Ordered(Dummy). Cancelled · Rejected 와 PM 이 없는 차량은 세지 않습니다.": "Production is by PM month. Actual = In Production or later, Confirmed = Ordered(Fixed), Changeable = Ordered(Changeable), Dummy = Ordered(Dummy). Cancelled, Rejected and vehicles without PM are not counted.",
+  "Production 합계 = 실적 + 확정 + Changeable + 계획(계획 값은 다다음 달부터). Dummy 는 계획 값에 포함된 수량이라 합계 · Arrival · In Transit 에 더하지 않고 참고로만 보여 줍니다.": "Production total = Actual + Confirmed + Changeable + Plan (plan values start two months ahead). Dummy is already included in the plan value, so it is shown for reference only and not added to the total, Arrival or In Transit.",
   "지난 달에는 실적만 남깁니다. Invoice 가 없는 차량의 In Transit 과, 아직 들어오지 않은 차량의 추정 입항월이 지난 달이면 당월로 넘깁니다.": "Past months keep actuals only. In Transit for vehicles without an Invoice, and estimated arrival months in the past for vehicles that have not arrived yet, are carried over to the current month.",
   "In Transit(월말): Invoice 가 있는 차량은 Invoice 월부터(실적), 없는 차량과 계획 수량은 생산월 다음 달부터(산출) 입항 전 달까지. Invoice 가 없는 차량은 기준값이 정한 달까지 Shipping 월을 Invoice 월로 봅니다.": "In Transit (month end): vehicles with an Invoice from the Invoice month (actual); vehicles without one and plan quantities from the month after production (calculated), until the month before arrival. For vehicles without an Invoice, the Shipping month is used as the Invoice month up to the month set in the base values.",
   "OH Stock 의 실적 = 지난 달 말에 실제 도착 정보가 있고 판매되지 않은 차량. 지난 달의 산출에 값이 남으면 입항 정보가 없는 차량이 있다는 뜻입니다. 당월부터는 전부 산출입니다.": "OH Stock actual = vehicles with actual arrival info that were unsold at the end of a past month. A remaining calculated value in a past month means some vehicles have no arrival info. From the current month on, everything is calculated.",
@@ -755,8 +755,8 @@ const DICTIONARY = {
   "저장됨": "saved",
   "계획 값": "Plan values",
   "{s} 계획 파일({f})의 형식이나 환경이 맞지 않아 읽지 않았습니다. 그 계획은 입력할 수 없습니다.": "The {s} plan file ({f}) has a wrong format or environment and was not read. That plan cannot be entered.",
-  "계획 값은 모델의 펼침 행 '계획'에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).":
-    "Enter plan values in each model's sub-row 'Plan' — Production from {a}, Sales from {b}. An empty cell means not entered (Production 0, Sales uses the greyed default).",
+  "계획 값은 모델의 '계획' 행에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값). 행 이름을 누르면 나머지 세부 행도 펼쳐집니다.":
+    "Enter plan values in each model's 'Plan' row — Production from {a}, Sales from {b}. An empty cell means not entered (Production 0, Sales uses the greyed default). Click a row name to expand the other detail rows.",
   "계획 값을 불러오지 못했습니다": "Could not load plan values",
   "계획 값 충돌": "Plan value conflict",
   "그사이 다른 사람이 같은 칸 {n}개를 고쳐 저장했습니다. 겹치지 않은 칸은 최신 내용에 그대로 합쳐집니다.": "Someone else changed and saved {n} of the same cells. Cells that do not overlap are merged into the latest content.",
@@ -772,6 +772,9 @@ const DICTIONARY = {
   "계획 값은 0 ~ {n} 의 정수입니다.": "A plan value is a whole number from 0 to {n}.",
   "계획 파일의 형식이 맞지 않습니다.": "A plan file has a wrong format.",
   "월": "Month",
+  "실적 · 확정": "Actual · Confirmed",
+  "Dummy": "Dummy",
+  "산출 · 도착일 없음": "Calculated · no arrival date",
   "불러오는 중...": "Loading...",
 };
 

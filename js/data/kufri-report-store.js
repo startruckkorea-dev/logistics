@@ -84,6 +84,17 @@ export async function nextRevision(month) {
   return Math.max(0, ...(written.get(month) ?? []), ...(shown.get(month) ?? [])) + 1;
 }
 
+// 나중에 더해진 배열(발행본에 없으면 0 으로 채운다 — 예전 발행본도 계속 열리게)
+const ADDED_KEYS = ["prodDummy"];
+const withAdded = (data) => {
+  if (!data || typeof data !== "object" || !Array.isArray(data.months) || !Array.isArray(data.groups)) return data;
+  for (const group of data.groups) {
+    if (!group?.result || typeof group.result !== "object") continue;
+    for (const key of ADDED_KEYS) group.result[key] ??= data.months.map(() => 0);
+  }
+  return data;
+};
+
 const isReport = (data) =>
   Boolean(data) &&
   typeof data === "object" &&
@@ -101,7 +112,7 @@ export function loadReport(month, revision) {
   const key = `${month}|${revision}`;
   if (!loaded.has(key)) {
     const reading = readJsonFile(`${folderOf(SHAREPOINT.folders.readDownload, month)}/${fileName(month, revision)}`)
-      .then((file) => (isReport(file?.data) ? file.data : null))
+      .then((file) => (isReport(withAdded(file?.data)) ? file.data : null))
       .catch((err) => {
         loaded.delete(key);
         throw err;

@@ -11,16 +11,19 @@ import { num } from "../app/charts.js";
 
 // 행 정의. key = 계산 결과의 배열 이름, cls = 행 색(css/kufri.css), flow = 연간 열에 합계를 낸다(아니면 연말 값),
 // drill = 칸을 누르면 차량 목록(past = 실적인 달만), subs = 펼침 행(값의 성격 — 실적 · 계획 · 산출 — 이 섞인 행은 모두 둔다).
-// 펼침 행 = [배열 이름, 줄 이름, 칸의 차량 목록에 넘기는 구분]. 구분이 있는 줄은 칸을 눌러 그 줄의 차량을 볼 수 있다
+// 펼침 행 = [배열 이름, 줄 이름, 칸의 차량 목록에 넘기는 구분, 표시]. 구분이 있는 줄은 칸을 눌러 그 줄의 차량을 볼 수 있다.
+//   배열 이름을 여러 개 주면 달마다 더해 한 줄로 보여 준다(실적 · 확정). 표시의 hideEmpty = 값이 모두 0 이면 그 줄을 그리지 않는다
 export const ROWS = [
   {
     id: "prod", cls: "prod", label: "Production", key: "prod", flow: true, drill: true,
-    subs: [["prodActual", "실적"], ["prodFixed", "확정"], ["prodChangeable", "Changeable"], ["prodPlan", "계획"]],
+    // Dummy 는 계획 값에 포함된 수량이라 합계에 없다(참고)
+    subs: [[["prodActual", "prodFixed"], "실적 · 확정"], ["prodChangeable", "Changeable"], ["prodDummy", "Dummy", "dummy"], ["prodPlan", "계획"]],
   },
   { id: "invoice", cls: "inv", label: "Invoice", key: "invoice", flow: true, drill: true },
   {
     id: "arr", cls: "arr", label: "Arrival", key: "arr", flow: true, drill: true,
-    subs: [["arrActual", "실제 도착 정보", "actual"], ["arrCalcAssigned", "산출 · 선박 배정", "assigned"], ["arrCalcOpen", "산출 · 미배정", "open"], ["arrCalcCarried", "산출 · 미배정 이월", "carried"], ["arrCalcPlan", "산출 · 계획"]],
+    // 도착일 없음 = 미배정이 아닌데 도착 날짜가 없는 차량(입력 누락). 정상이면 없으므로 값이 있을 때만 보인다
+    subs: [["arrActual", "실제 도착 정보", "actual"], ["arrCalcAssigned", "산출 · 도착일 없음", "assigned", { hideEmpty: true }], ["arrCalcOpen", "산출 · 미배정", "open"], ["arrCalcCarried", "산출 · 미배정 이월", "carried"], ["arrCalcPlan", "산출 · 계획"]],
   },
   { id: "sales", cls: "sal", label: "Sales", key: "sales", flow: true, drill: "past", subs: [["salesPast", "실적"], ["salesPlanned", "계획"]] },
   { id: "oh", cls: "oh", label: "OH Stock (월말 · 입항일 기준)", key: "oh", subs: [["ohActual", "실적"], ["ohCalc", "산출"]] },
@@ -36,12 +39,25 @@ export const ROWS = [
 /** 펼침 행이 있는 행의 id */
 export const EXPANDABLE = ROWS.filter((row) => row.subs).map((row) => row.id);
 
+// 한 행의 펼침 행 줄들. 펼쳤으면 전부, 아니면 pinned(항상 보여 줄 배열 이름)에 든 줄만
+function subLines(row, result, group, open, pinned, extra) {
+  if (!row.subs) return [];
+  const shown = open[row.id] ? row.subs : row.subs.filter(([key]) => typeof key === "string" && pinned?.has(key));
+  return shown.flatMap(([key, label, part, flags]) => {
+    const keys = [].concat(key);
+    const values = keys.length === 1 ? result[keys[0]] : result[keys[0]].map((_, i) => keys.reduce((total, name) => total + (result[name][i] || 0), 0));
+    if (flags?.hideEmpty && !values.some(Boolean)) return [];
+    return [{ row, values, sub: keys.join("+"), label, part, group, ...extra }];
+  });
+}
+
 /**
  * 모델별 보기의 묶음 하나: 한 모델(또는 합계)의 행 9종.
  * @param {{key, title, meta?, result, total?: boolean}} card total = 합계 묶음. key 는 칸의 차량 목록이 묶음을 찾는 데도 쓴다
  * @param {Record<string, boolean>} open 펼친 행
+ * @param {Set<string>} [pinned] 펼치지 않아도 모델 묶음에 항상 보여 줄 펼침 행의 배열 이름(편집 중의 계획 줄). 합계 묶음에는 쓰지 않는다
  */
-export function modelBody(card, open) {
+export function modelBody(card, open, pinned) {
   return {
     key: card.key,
     title: card.title,
@@ -49,9 +65,7 @@ export function modelBody(card, open) {
     total: Boolean(card.total),
     lines: ROWS.flatMap((row) => [
       { row, values: card.result[row.key], sales: card.result.sales, group: card.key, toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) } },
-      ...(row.subs && open[row.id]
-        ? row.subs.map(([key, label, part]) => ({ row, values: card.result[key], sub: key, label, part, group: card.key }))
-        : []),
+      ...subLines(row, card.result, card.key, open, card.total ? null : pinned),
     ]),
   };
 }
@@ -61,8 +75,9 @@ export function modelBody(card, open) {
  * @param {object} row ROWS 의 행
  * @param {Array<{label: string, result: object, group?: string, strong?: boolean, hint?: string}>} entries hint = 줄 이름에 마우스를 올리면 보이는 설명(모델 줄의 리드타임 등), group = 줄의 key(칸의 차량 목록용. 합계 줄도 준다)
  * @param {Record<string, boolean>} open 펼친 행. 펼치면 줄마다 그 아래에 펼침 행이 나온다
+ * @param {Set<string>} [pinned] 펼치지 않아도 모델 줄 아래에 항상 보여 줄 펼침 행의 배열 이름. 합계 줄(strong)에는 쓰지 않는다
  */
-export function itemBody(row, entries, open) {
+export function itemBody(row, entries, open, pinned) {
   return {
     key: `__item|${row.id}`,
     title: tx(row.label),
@@ -73,9 +88,7 @@ export function itemBody(row, entries, open) {
         row, values: entry.result[row.key], sales: entry.result.sales, group: entry.group ?? null, label: entry.label, strong: entry.strong, plain: true, hint: entry.hint,
         toggle: Boolean(row.subs) && { id: row.id, on: Boolean(open[row.id]) },
       },
-      ...(row.subs && open[row.id]
-        ? row.subs.map(([key, label, part]) => ({ row, values: entry.result[key], sub: key, label, part, group: entry.group ?? null, deep: true }))
-        : []),
+      ...subLines(row, entry.result, entry.group ?? null, open, entry.strong ? null : pinned, { deep: true }),
     ]),
   };
 }
@@ -89,6 +102,7 @@ export function itemBody(row, entries, open) {
  * @param {Set<string>} options.collapsed 접은 묶음의 key
  * @param {null|object} [options.edit] 편집 중일 때만 준다. 계획 값을 넣는 칸을 입력칸으로 그린다:
  *   Production · Sales 모두 모델 줄의 펼침 행 "계획"에 둔다(Production 은 계획 구간, Sales 는 당월부터). 합계 줄에는 입력칸이 없다.
+ *   그 줄이 접혀 있어도 보이게 하는 것은 묶음을 만들 때의 pinned 다(modelBody · itemBody).
  *   { sides: {prod, sales}(그 쪽을 입력할 수 있는지), from: {prod, sales}(입력할 수 있는 첫 달), isModel(key)(모델 줄인지),
  *     entered(side, key, month)(넣어 둔 값. 미입력이면 null), pending(side, key, month)(저장 대기인지), init(key)(Sales 의 초기값) }
  * @returns {HTMLElement} 표가 든 상자(.kp-wrap)
@@ -162,8 +176,8 @@ export function matrixTable(model, options) {
       if (row.cover) return mk("td", { class: monthClass(month), title: line.sales ? coverTip(line.sales, month) : null }, coverNode(value, row.cover));
       // 계획 값이 들어가는 칸: Sales 는 당월부터, Production 의 계획 행은 계획 구간
       const planned = (row.id === "sales" && key !== "salesPast" && month >= model.current) || (key === "prodPlan" && month >= model.planFrom);
-      // 참고로만 보여 주는 칸: 계획 구간의 Changeable
-      const reference = key === "prodChangeable" && month >= model.planFrom;
+      // 참고로만 보여 주는 칸: Dummy(계획 값에 포함된 수량)
+      const reference = key === "prodDummy";
       const canDrill =
         line.group && value && (line.sub ? Boolean(line.part) : row.drill === true || (row.drill === "past" && month < model.current));
       // 편집 중: 계획 값을 넣는 칸은 입력칸. 빈 칸 = 미입력(Sales 는 초기값이 흐리게 보인다)

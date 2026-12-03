@@ -164,7 +164,7 @@ export function buildKufri(source) {
  * @returns {Array<{v: object, kind: string, pm: string, arrival: string, lead: number, note: string, source: string}>}
  *   lead: 그 차량의 리드타임(월)
  *   source: Arrival 의 실제 도착 정보가 온 열(ata · eta · planned). 그 밖에는 빈 글
- *   note: Production 은 구분(actual · fixed · changeable). Arrival 은 actual(실제 도착 정보), In Transit 은 actual(Invoice),
+ *   note: Production 은 구분(actual · fixed · changeable. Dummy 는 합계에 없으므로 part 가 "dummy" 일 때만 돌려준다). Arrival 은 actual(실제 도착 정보), In Transit 은 actual(Invoice),
  *   둘의 산출은 assigned(선박 배정) · open(미배정) · carried(미배정 이월)
  */
 export function cellVehicles(group, row, month, planFrom, current, part) {
@@ -176,7 +176,7 @@ export function cellVehicles(group, row, month, planFrom, current, part) {
       if (!part || note === part) out.push({ v: x.v, kind: place.kind, pm: x.pm, arrival: place.arrival, lead: x.lead, note, source: row === "arr" && note === "actual" ? x.arrivalSource : "" });
     };
     if (row === "prod") {
-      if (x.pm === month) item(place.kind);
+      if (x.pm === month && (place.kind !== "dummy" || part === "dummy")) item(place.kind);
       continue;
     }
     if (!place.counted) continue;

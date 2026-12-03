@@ -35,8 +35,8 @@ const sectionKey = (vehicle) => `__vehicle|${vehicle}`;
 const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponent(v.commission_no)).join(",")}`;
 
 const NOTE_LABEL = {
-  prod: { actual: "실적", fixed: "확정", changeable: "Changeable" },
-  arr: { actual: "실제 도착 정보", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
+  prod: { actual: "실적", fixed: "확정", changeable: "Changeable", dummy: "Dummy" },
+  arr: { actual: "실제 도착 정보", assigned: "산출 · 도착일 없음", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
   it: { actual: "실적 (Invoice)", assigned: "산출 · 선박 배정", open: "산출 · 미배정", carried: "산출 · 미배정 이월" },
 };
 // 차량 목록의 구분에 쓰는, 실제 도착 정보가 온 열
@@ -169,10 +169,10 @@ function legend() {
     mk(
       "ul",
       null,
-      mk("li", null, tx("Production 은 PM 월 기준입니다. 실적 = In Production 이후 상태, 확정 = Ordered(Fixed), Changeable = Ordered(Changeable). Ordered(Dummy) · Cancelled · Rejected 와 PM 이 없는 차량은 세지 않습니다.")),
-      mk("li", null, tx("Production 합계: 다음 달까지 = 실적 + 확정 + Changeable, 다다음 달부터 = 실적 + 확정 + 계획. 다다음 달부터의 Changeable 은 계획 값에 포함된 수량이라 참고로만 보여 줍니다.")),
+      mk("li", null, tx("Production 은 PM 월 기준입니다. 실적 = In Production 이후 상태, 확정 = Ordered(Fixed), Changeable = Ordered(Changeable), Dummy = Ordered(Dummy). Cancelled · Rejected 와 PM 이 없는 차량은 세지 않습니다.")),
+      mk("li", null, tx("Production 합계 = 실적 + 확정 + Changeable + 계획(계획 값은 다다음 달부터). Dummy 는 계획 값에 포함된 수량이라 합계 · Arrival · In Transit 에 더하지 않고 참고로만 보여 줍니다.")),
       mk("li", null, tx("Arrival 과 OH Stock 은 입항(ATA) 기준입니다. TSC 입고일이나 Current Status 의 OH Stock(통관 후)과 다릅니다. 입항월 = ATA → ETA 선사 → Pl. arrival(실제 도착 정보), 없으면 PM + 리드타임(산출).")),
-      mk("li", null, tx("산출의 구분: 선박 배정 = Vessel 이 있는 차량, 미배정 = Vessel 이 없는 선적 전 차량, 미배정 이월 = 미배정 중 PM + 리드타임이 당월보다 앞인 차량(선적·입항의 미배정 이월과 같은 기준), 계획 = 계획 수량.")),
+      mk("li", null, tx("산출의 구분: 미배정 = Vessel 이 없는 선적 전 차량, 미배정 이월 = 미배정 중 PM + 리드타임이 당월보다 앞인 차량(선적·입항의 미배정 이월과 같은 기준), 계획 = 계획 수량. In Transit 의 선박 배정 = 미배정이 아닌데 Invoice 가 없는 차량. Arrival 의 도착일 없음 = 미배정이 아닌데 도착 날짜가 없는 차량(있을 때만 보입니다).")),
       mk("li", null, tx("미배정 이월 차량은 당월과 다음 달에는 운송 중, 그 다음 달에 입항하는 것으로 봅니다.")),
       mk("li", null, tx("In Transit(월말): Invoice 가 있는 차량은 Invoice 월부터(실적), 없는 차량과 계획 수량은 생산월 다음 달부터(산출) 입항 전 달까지. Invoice 가 없는 차량은 기준값이 정한 달까지 Shipping 월을 Invoice 월로 봅니다.")),
       mk("li", null, tx("Sales: 전달까지 실적, 당월부터 계획(값이 없으면 기준값의 초기값). OH Stock = 전월 OH + Arrival − Sales. 재고월수 = 재고 ÷ 최근 3개월 평균 Sales.")),
@@ -264,6 +264,8 @@ function build(root, data) {
       }
     }
 
+    // 편집 중에는 입력칸이 있는 "계획" 줄을, 그 행을 펼치지 않아도 모델마다 보여 준다
+    const pinned = new Set(edit.on ? [usable("prod") ? "prodPlan" : "", usable("sales") ? "salesPlanned" : ""].filter(Boolean) : []);
     // 묶음: 모델별 보기는 합계 · 모델마다, 항목별 보기는 행(Production 등)마다
     bodies =
       view.layout === "item"
@@ -271,10 +273,11 @@ function build(root, data) {
             itemBody(
               row,
               cards.map((card) => ({ label: card.title, result: card.result, group: card.key, strong: Boolean(card.total), hint: card.total ? null : card.meta })),
-              view.open
+              view.open,
+              pinned
             )
           )
-        : cards.map((card) => modelBody(card, view.open));
+        : cards.map((card) => modelBody(card, view.open, pinned));
     counts = { shown: shownModels, hidden: hiddenModels };
     return matrixTable(model, { months, bodies, limits: data.settings, collapsed: view.collapsed, edit: edit.on ? editOptions() : null });
   };
@@ -425,7 +428,7 @@ function build(root, data) {
           ? mk(
               "div",
               { class: "callout" },
-              tx("계획 값은 모델의 펼침 행 '계획'에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값).", {
+              tx("계획 값은 모델의 '계획' 행에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값). 행 이름을 누르면 나머지 세부 행도 펼쳐집니다.", {
                 a: editableFrom("prod", model.current),
                 b: editableFrom("sales", model.current),
               })
@@ -552,9 +555,6 @@ function build(root, data) {
     try {
       data.plan = await loadPlan({ refresh: true });
       edit.on = usable("prod") || usable("sales");
-      // 입력칸은 펼침 행 "계획"에 있다
-      if (edit.on && usable("prod")) view.open.prod = true;
-      if (edit.on && usable("sales")) view.open.sales = true;
     } catch (err) {
       console.error(err);
       toast(tx("계획 값을 불러오지 못했습니다"), `${err.status ?? ""} ${err.message ?? ""}`.trim());

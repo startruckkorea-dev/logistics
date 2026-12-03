@@ -10,7 +10,7 @@ import { loadVehicles } from "../data/vehicles.js";
 import { loadModelMaster } from "../data/masters.js";
 import { loadSettings, checkSettings, settingsFileName } from "../data/settings-store.js";
 import { loadPlan, savePlan, planFileName } from "../data/kufri-plan-store.js";
-import { PLAN_SIDES, MAX_PLAN, editableFrom, parsePlanValue, applyCells, cellOf, countCells, withoutCells } from "../domain/kufri-plan.js";
+import { PLAN_SIDES, MAX_PLAN, editableFrom, parsePlanValue, applyCells, cellOf, countCells, withoutCells, clipboardGrid, pasteCells } from "../domain/kufri-plan.js";
 import { buildKufri, cellVehicles } from "../data/kufri-source.js";
 import { stageClass } from "../data/columns.js";
 import { num } from "../app/charts.js";
@@ -25,9 +25,12 @@ const view = { layout: "model", year: "", vehicle: "", q: "", inactive: false, o
 // 계획 입력의 편집 상태. 화면을 옮겼다 돌아와도 저장 대기를 잃지 않게 화면 밖에 둔다.
 //   patch: 쪽(prod · sales) → 모델 행 key → 월 → 값(null = 미입력으로 되돌린다)
 //   base: patch 와 같은 칸의, 고치기 시작할 때 저장되어 있던 값(다른 사람과 같은 칸을 고쳤는지 가리는 데 쓴다)
-const edit = { on: false, saving: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} } };
+//   history: 되돌리기 기록. 한 번의 입력(붙여넣기는 통째로 한 번) = [{ side, key, month, before }] — before 는 고치기 전에 칸에 있던 값.
+//     브라우저 메모리에만 있다. 저장하거나 편집을 끝내면 비운다
+const HISTORY_LIMIT = 100;
+const edit = { on: false, saving: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [] };
 const pendingCount = () => PLAN_SIDES.reduce((n, side) => n + countCells(edit.patch[side]), 0);
-const resetEdit = () => Object.assign(edit, { on: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} } });
+const resetEdit = () => Object.assign(edit, { on: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [] });
 const SIDE_LABEL = { prod: "Production", sales: "Sales" };
 
 const TOTAL_KEY = "__total";
@@ -207,8 +210,15 @@ function build(root, data) {
   let bodies = [];
   let counts = { shown: 0, hidden: 0 };
   let bar = mk("span");
+  let undoButton = null;
   const setBar = () => {
     bar.textContent = edit.on ? tx("저장 대기 {n}건 → '편집 종료' 시 저장", { n: num(pendingCount()) }) : "";
+    if (undoButton) undoButton.disabled = edit.saving || !edit.history.length;
+  };
+  // 칸에 지금 들어 있는 값: 저장 대기 중이면 그 값, 아니면 저장된 값. 미입력이면 null
+  const enteredOf = (side, key, month) => {
+    const row = edit.patch[side][key];
+    return row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month);
   };
 
   // 편집 중인 표에 넘기는 것(kufri-matrix.js 의 options.edit)
@@ -218,10 +228,7 @@ function build(root, data) {
       sides: { prod: usable("prod"), sales: usable("sales") },
       from: { prod: editableFrom("prod", model.current), sales: editableFrom("sales", model.current) },
       isModel: (key) => init.has(key),
-      entered: (side, key, month) => {
-        const row = edit.patch[side][key];
-        return row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month);
-      },
+      entered: enteredOf,
       pending: (side, key, month) => month in (edit.patch[side][key] ?? {}),
       init: (key) => init.get(key),
     };
@@ -354,6 +361,7 @@ function build(root, data) {
     });
     const loaded = data.loadedAt instanceof Date ? data.loadedAt.toLocaleTimeString() : "";
     bar = mk("span", { class: "muted small" });
+    undoButton = edit.on ? mk("button", { class: "btn sm", type: "button", title: "Ctrl+Z", onclick: () => undo() }, tx("되돌리기")) : null;
     setBar();
     const canEdit = usable("prod") || usable("sales");
     const editButton = mk(
@@ -388,6 +396,7 @@ function build(root, data) {
           mk("span", { class: "spacer" }),
           bar,
           editButton,
+          undoButton,
           edit.on ? mk("button", { class: "btn sm", type: "button", disabled: edit.saving, onclick: cancel }, tx("변경 취소")) : null,
           mk("span", { class: "muted small" }, loaded ? tx("List 를 읽은 시각 {t}", { t: loaded }) : ""),
           mk("button", { class: "btn sm", type: "button", disabled: edit.on, onclick: () => load(root, true) }, tx("새로 고침")),
@@ -431,7 +440,9 @@ function build(root, data) {
               tx("계획 값은 모델의 '계획' 행에 넣습니다 — Production 은 {a} 부터, Sales 는 {b} 부터. 칸을 비우면 미입력입니다(Production 0, Sales 는 흐리게 보이는 초기값). 행 이름을 누르면 나머지 세부 행도 펼쳐집니다.", {
                 a: editableFrom("prod", model.current),
                 b: editableFrom("sales", model.current),
-              })
+              }),
+              " ",
+              tx("Enter · ↑↓ 는 위아래 모델의 같은 달로, ←→ 는 옆 달로 갑니다. 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있고, Ctrl+Z 로 입력을 되돌립니다.")
             )
           : null,
         mk(
@@ -676,6 +687,9 @@ function build(root, data) {
     if (!root.isConnected) return;
     compute();
     draw();
+    // 저장한 값은 되돌리기로 돌아가지 않는다
+    if (savedCells) edit.history = [];
+    setBar();
     if (savedCells) toast(tx("계획 저장"), merged ? tx("{n}칸 · 그사이 저장된 다른 사람의 변경과 합쳤습니다.", { n: num(savedCells) }) : tx("{n}칸", { n: num(savedCells) }));
     if (failures.length) toast(tx("저장 실패"), failures.join(" / "));
     if (overlaps.length) openConflict(overlaps);
@@ -747,14 +761,168 @@ function build(root, data) {
     const parsed = parsePlanValue(input.value);
     if (parsed.error) {
       toast(tx("입력 불가"), tx("계획 값은 0 ~ {n} 의 정수입니다.", { n: num(MAX_PLAN) }));
-      const row = edit.patch[side][key];
-      input.value = (row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month)) ?? "";
+      input.value = enteredOf(side, key, month) ?? "";
       return;
     }
-    stage(side, key, month, parsed.value);
+    if (!enter([{ side, key, month, value: parsed.value }])) {
+      input.value = parsed.value ?? ""; // 값은 같고 적은 모양만 다르다(예: 앞의 0)
+      return;
+    }
+    setTimeout(redrawTable, 0);
+  });
+
+  // 칸들에 값을 넣고(저장 대기) 되돌리기 기록에 한 번으로 남긴다. 달라진 칸이 없으면 false
+  function enter(cells) {
+    const changed = cells.filter((cell) => enteredOf(cell.side, cell.key, cell.month) !== cell.value);
+    if (!changed.length) return false;
+    edit.history.push(changed.map((cell) => ({ side: cell.side, key: cell.key, month: cell.month, before: enteredOf(cell.side, cell.key, cell.month) })));
+    if (edit.history.length > HISTORY_LIMIT) edit.history.shift();
+    for (const cell of changed) stage(cell.side, cell.key, cell.month, cell.value);
     compute();
     setBar();
-    setTimeout(redrawTable, 0);
+    return true;
+  }
+
+  // 표의 입력칸(그려진 순서)
+  const inputsOf = (side, month) => [...box.querySelectorAll(".kp-tbl input.kp-in")].filter((node) => node.dataset.side === side && (!month || node.dataset.month === month));
+  const findInput = (side, key, month) => inputsOf(side, month).find((node) => node.closest("tr").dataset.key === key);
+  // 입력칸에 커서를 두고, 머리글이나 항목 열에 가려 있으면 표를 움직여 보이게 한다
+  function focusInput(input) {
+    input.focus();
+    input.select();
+    const wrap = input.closest(".kp-wrap");
+    const zoom = cssZoom(wrap) || 1;
+    const cell = input.closest("td").getBoundingClientRect();
+    const area = wrap.getBoundingClientRect();
+    const top = area.top + wrap.querySelector("thead").getBoundingClientRect().height;
+    const left = area.left + wrap.querySelector("thead th.lbl").getBoundingClientRect().width;
+    if (cell.top < top) wrap.scrollTop -= (top - cell.top) / zoom;
+    if (cell.left < left) wrap.scrollLeft -= (left - cell.left) / zoom;
+  }
+
+  // 직전 입력을 되돌린다
+  function undo() {
+    if (edit.saving) return;
+    const last = edit.history.pop();
+    if (!last) return;
+    for (const cell of [...last].reverse()) stage(cell.side, cell.key, cell.month, cell.before);
+    compute();
+    redrawTable();
+    const input = findInput(last[0].side, last[0].key, last[0].month);
+    if (input) focusInput(input);
+  }
+
+  // 키보드: Enter · ↑↓ = 위아래 모델의 같은 달(같은 쪽의 계획 줄), ←→ = 옆 달, Ctrl+Z = 되돌리기
+  box.addEventListener("keydown", (event) => {
+    if (!edit.on || event.isComposing) return;
+    const input = event.target instanceof HTMLInputElement && event.target.classList.contains("kp-in") ? event.target : null;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") {
+      // 칸에 치던 글이 남아 있으면 브라우저가 그 글을 되돌리게 둔다
+      if (input) {
+        const parsed = parsePlanValue(input.value);
+        if (parsed.error || parsed.value !== enteredOf(input.dataset.side, input.closest("tr").dataset.key, input.dataset.month)) return;
+      }
+      event.preventDefault();
+      undo();
+      return;
+    }
+    if (!input || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { side, month } = input.dataset;
+    let target = null;
+    if (event.key === "Enter" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const column = inputsOf(side, month);
+      const step = event.key === "ArrowUp" || (event.key === "Enter" && event.shiftKey) ? -1 : 1;
+      target = column[column.indexOf(input) + step];
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      // 글 안에서 커서를 옮길 수 있을 때는 그대로 둔다(전체가 선택되어 있거나 커서가 끝에 있을 때만 옆 칸으로)
+      const all = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+      const atEdge = event.key === "ArrowLeft" ? input.selectionEnd === 0 : input.selectionStart === input.value.length;
+      if (!all && !atEdge) return;
+      const line = [...input.closest("tr").querySelectorAll("input.kp-in")];
+      target = line[line.indexOf(input) + (event.key === "ArrowLeft" ? -1 : 1)];
+    } else return;
+    event.preventDefault();
+    if (target) focusInput(target);
+    // 더 갈 칸이 없는 Enter 는 그 자리에서 값을 넣는다
+    else if (event.key === "Enter") input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  // 붙여넣기: 여러 칸이면 커서가 있는 칸을 왼쪽 위로 삼아 오른쪽(달) · 아래(화면에 보이는 모델 순서)로 채운다
+  box.addEventListener("paste", (event) => {
+    const input = event.target instanceof HTMLInputElement && event.target.classList.contains("kp-in") ? event.target : null;
+    if (!input || !edit.on) return;
+    const grid = clipboardGrid(event.clipboardData?.getData("text/plain") ?? "");
+    if (grid.length <= 1 && (grid[0]?.length ?? 0) <= 1) return; // 한 칸은 보통의 붙여넣기
+    event.preventDefault();
+    const { side, month } = input.dataset;
+    const startKey = input.closest("tr").dataset.key;
+    const column = inputsOf(side, month);
+    const rows = column.slice(column.indexOf(input)).map((node) => node.closest("tr"));
+    const line = [...input.closest("tr").querySelectorAll("input.kp-in")];
+    const months = line.slice(line.indexOf(input)).map((node) => node.dataset.month);
+    const { cells, skipped } = pasteCells(grid, rows.map((tr) => tr.dataset.key), months);
+    const labelOf = new Map(model.groups.map((group) => [group.key, group.label]));
+    const used = [...new Set(cells.map((cell) => cell.key))];
+    const usedMonths = [...new Set(cells.map((cell) => cell.month))].sort();
+    const refocus = () => {
+      const again = findInput(side, startKey, month);
+      if (again) focusInput(again);
+    };
+    openModal(
+      tx("여러 칸 붙여넣기"),
+      [
+        mk("p", null, tx("{s} 계획에 {n}칸을 넣습니다. 복사한 범위는 {r}줄 × {c}칸입니다.", { s: SIDE_LABEL[side], n: num(cells.length), r: num(grid.length), c: num(Math.max(...grid.map((row) => row.length))) })),
+        cells.length
+          ? mk(
+              "p",
+              { class: "muted small" },
+              tx("화면에 보이는 모델 순서대로 채웁니다 — 모델 {n}개: {a} ~ {b} · 달: {from} ~ {to}", {
+                n: num(used.length),
+                a: labelOf.get(used[0]) ?? "",
+                b: labelOf.get(used[used.length - 1]) ?? "",
+                from: usedMonths[0],
+                to: usedMonths[usedMonths.length - 1],
+              })
+            )
+          : null,
+        skipped.outside || skipped.invalid || skipped.blank
+          ? mk(
+              "p",
+              { class: skipped.outside || skipped.invalid ? "error small" : "muted small" },
+              tx("건너뛰는 칸 — 채울 모델이나 달이 없음 {a} · 0 ~ {max} 의 정수가 아님 {b} · 빈 칸 {c}(그대로 둡니다)", { a: num(skipped.outside), b: num(skipped.invalid), c: num(skipped.blank), max: num(MAX_PLAN) })
+            )
+          : null,
+        mk("p", { class: "muted small" }, tx("엑셀의 모델 순서가 화면과 같은지 확인하세요. 검색 · 차종으로 숨기거나 접은 모델은 건너뜁니다. Ctrl+Z 로 한 번에 되돌릴 수 있습니다.")),
+      ],
+      [
+        mk(
+          "button",
+          {
+            class: "btn",
+            type: "button",
+            onclick: () => {
+              closeModal();
+              refocus();
+            },
+          },
+          tx("취소")
+        ),
+        mk(
+          "button",
+          {
+            class: "btn primary",
+            type: "button",
+            disabled: !cells.length,
+            onclick: () => {
+              closeModal();
+              if (enter(cells.map((cell) => ({ ...cell, side })))) redrawTable();
+              refocus();
+            },
+          },
+          tx("붙여넣기")
+        ),
+      ]
+    );
   });
 
   box.addEventListener("click", (event) => {

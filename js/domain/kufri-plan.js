@@ -96,3 +96,39 @@ export function withoutCells(patch, cells) {
   }
   return out;
 }
+
+/**
+ * 엑셀에서 복사한 글(줄 = 행, 탭 = 열)을 칸의 격자로 바꾼다. 끝의 빈 줄은 뺀다.
+ * @returns {string[][]}
+ */
+export function clipboardGrid(text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.map((line) => line.split("\t").map((cell) => cell.trim()));
+}
+
+/**
+ * 붙여넣을 격자를 계획 칸에 맞춘다. 격자의 왼쪽 위가 keys[0] × months[0] 이다.
+ * @param {string[][]} grid clipboardGrid 의 결과
+ * @param {string[]} keys 위에서 아래로, 채울 모델 행의 key
+ * @param {string[]} months 왼쪽에서 오른쪽으로, 채울 달
+ * @returns {{cells: Array<{key: string, month: string, value: number}>, skipped: {blank: number, outside: number, invalid: number}}}
+ *   blank = 빈 칸(그 칸은 건드리지 않는다), outside = 채울 모델이나 달이 없는 칸, invalid = 0 ~ MAX_PLAN 의 정수가 아닌 칸
+ */
+export function pasteCells(grid, keys, months) {
+  const cells = [];
+  const skipped = { blank: 0, outside: 0, invalid: 0 };
+  grid.forEach((line, r) =>
+    line.forEach((raw, c) => {
+      if (!raw) skipped.blank++;
+      else if (r >= keys.length || c >= months.length) skipped.outside++;
+      else {
+        const parsed = parsePlanValue(raw);
+        if (parsed.error || parsed.value == null) skipped.invalid++;
+        else cells.push({ key: keys[r], month: months[c], value: parsed.value });
+      }
+    })
+  );
+  return { cells, skipped };
+}
+

@@ -24,9 +24,9 @@ const SALES_INIT_LABEL = { avg6: "최근 6개월 실적 평균", avg3: "최근 3
 // 값 하나짜리 항목. choices 가 있으면 고르는 칸, month 면 월 입력칸, 그 밖에는 숫자 입력칸
 const ITEMS = [
   { key: "overstockLimit", label: "재고 과잉 알림 상한", help: "연말 재고월수가 이 값을 넘는 모델을 재고 과잉으로 알립니다." },
-  { key: "optimalOhLevel", label: "적정 OH 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
-  { key: "optimalItLevel", label: "적정 In-transit 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
-  { key: "optimalGroupLevel", label: "적정 Group 재고월수", help: "재고월수 칸의 색 기준입니다. Executive KUFRI 의 Stock level criteria 에도 적습니다." },
+  { key: "optimalOhLevel", label: "적정 OH 재고월수", help: "재고월수 칸의 색 기준입니다. KUFRI 대시보드의 Stock level criteria 에도 적습니다." },
+  { key: "optimalItLevel", label: "적정 In-transit 재고월수", help: "재고월수 칸의 색 기준입니다. KUFRI 대시보드의 Stock level criteria 에도 적습니다." },
+  { key: "optimalGroupLevel", label: "적정 Group 재고월수", help: "재고월수 칸의 색 기준입니다. KUFRI 대시보드의 Stock level criteria 에도 적습니다." },
   { key: "levelToleranceGood", label: "적정 재고월수 허용 폭 (초록)", help: "재고월수가 적정값에서 이 값(개월) 안이면 초록으로 표시합니다." },
   { key: "levelToleranceWarn", label: "적정 재고월수 허용 폭 (노랑)", help: "적정값에서 이 값(개월) 안이면 노랑, 더 벗어나면 빨강으로 표시합니다. 초록의 값보다 작을 수 없습니다." },
   { key: "defaultLeadMonths", label: "기본 리드타임(월)", help: "Model Master 에 리드타임(월)이 없는 모델에 씁니다(PM ~ 입고). KUFRI 계산에만 적용합니다." },

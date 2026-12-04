@@ -10,7 +10,7 @@ const MENU = [
   ["shipping", "선적 · 입항"],
   ["stock", "재고현황"],
   ["kufri", "KUFRI 생산판매계획"],
-  ["kufri-report", "Executive KUFRI"],
+  ["kufri-report", "KUFRI 대시보드"],
   ["settings", "마스터 · 설정"],
   ["admin", "관리"],
 ];

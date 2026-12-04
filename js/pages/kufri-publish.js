@@ -101,7 +101,7 @@ export async function publishReport(report) {
   if (!result.copied) {
     toast(
       tx("KUFRI 발행본을 R-Download 폴더에 복사하지 못했습니다"),
-      `${result.code} · ${tx("Modify 폴더에는 저장되었습니다. 복사되지 않으면 Executive KUFRI 에 나오지 않습니다. 다시 발행하세요.")}`
+      `${result.code} · ${tx("Modify 폴더에는 저장되었습니다. 복사되지 않으면 KUFRI 대시보드에 나오지 않습니다. 다시 발행하세요.")}`
     );
     return false;
   }

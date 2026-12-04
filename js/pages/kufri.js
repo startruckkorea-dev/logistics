@@ -16,6 +16,8 @@ import { stageClass } from "../data/columns.js";
 import { num } from "../app/charts.js";
 import { matrixTable, modelBody, itemBody, ROWS, EXPANDABLE } from "./kufri-matrix.js";
 import { openPublish } from "./kufri-publish.js";
+import { readDraft, writeDraft, watchDraft } from "../data/kufri-draft.js";
+import { openSave, openHistory } from "./kufri-versions.js";
 
 // 화면 상태. 다른 화면에 다녀와도 유지한다.
 //   layout: 보기(model = 모델별, item = 항목별), year: 보여 줄 첫 해(그 해와 다음 해), vehicle: 차종 필터("" = 전체), q: 모델 검색,
@@ -28,9 +30,45 @@ const view = { layout: "model", year: "", vehicle: "", q: "", inactive: false, o
 //   history: 되돌리기 기록. 한 번의 입력(붙여넣기는 통째로 한 번) = [{ side, key, month, before }] — before 는 고치기 전에 칸에 있던 값.
 //     브라우저 메모리에만 있다. 저장하거나 편집을 끝내면 비운다
 const HISTORY_LIMIT = 100;
-const edit = { on: false, saving: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [] };
+//   keptAt: 저장 대기를 이 브라우저에 임시로 보관한 시각(보관하지 못했으면 빈 글 — data/kufri-draft.js)
+//   resumed: 보관해 둔 초안을 이어서 열었을 때의 안내({ cells, others, savedAt }). 편집을 끝내면 지운다
+//   cur: 마지막으로 KUFRI Save 한 버전({ name, kind, signature }). 초안과 같이 보관한다
+const edit = { on: false, saving: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [], keptAt: "", resumed: null, cur: null };
 const pendingCount = () => PLAN_SIDES.reduce((n, side) => n + countCells(edit.patch[side]), 0);
-const resetEdit = () => Object.assign(edit, { on: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [] });
+// 저장 대기가 바뀔 때마다 부른다
+const keepDraft = () => {
+  edit.keptAt = writeDraft({ patch: edit.patch, base: edit.base, cur: edit.cur });
+};
+const resetEdit = () => {
+  Object.assign(edit, { on: false, patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [], resumed: null });
+  keepDraft();
+};
+// 보관해 둔 초안을 저장 대기로 올린다. 그사이 저장된 값과 같아진 칸은 빼고, 쓸 수 없는 쪽의 칸은 버린다.
+// 고치기 전 값(base)은 지금 저장된 값으로 맞춘다 — 그사이 다른 사람이 고친 칸은 others 로 세어 알린다
+function adoptDraft(draft, plan, usable) {
+  const patch = { prod: {}, sales: {} };
+  const base = { prod: {}, sales: {} };
+  let cells = 0;
+  let others = 0;
+  for (const side of PLAN_SIDES) {
+    if (!usable(side)) continue;
+    for (const [key, row] of Object.entries(draft.patch[side])) {
+      for (const [month, value] of Object.entries(row)) {
+        const saved = cellOf(plan[side].cells, key, month);
+        if (value === saved) continue;
+        (patch[side][key] ??= {})[month] = value;
+        (base[side][key] ??= {})[month] = saved;
+        cells++;
+        if (saved !== (draft.base[side][key]?.[month] ?? null)) others++;
+      }
+    }
+  }
+  Object.assign(edit, { patch, base, history: [], cur: draft.cur, on: cells > 0 || edit.on, resumed: cells ? { cells, others, savedAt: draft.savedAt } : null });
+  edit.keptAt = cells ? draft.savedAt : "";
+}
+// 다른 탭이 초안을 바꿨을 때 지금 열린 KUFRI 화면이 할 일
+let onDraftChanged = null;
+watchDraft(() => onDraftChanged?.());
 const SIDE_LABEL = { prod: "Production", sales: "Sales" };
 
 const TOTAL_KEY = "__total";
@@ -188,6 +226,11 @@ function legend() {
 function build(root, data) {
   // 그 쪽의 계획 파일을 쓸 수 있는지(모양이 다르거나 환경이 다른 파일은 읽지도 쓰지도 않는다)
   const usable = (side) => !data.plan[side].invalid && !data.plan[side].wrongEnv;
+  // 저장 대기가 없으면 이 브라우저에 보관해 둔 초안을 이어서 연다
+  if (!pendingCount()) {
+    const draft = readDraft();
+    if (draft) adoptDraft(draft, data.plan, usable);
+  }
   // 저장된 계획 값에 저장 대기 중인 입력을 얹어 계산한다. 입력할 때마다 다시 부른다
   let model;
   const compute = () => {
@@ -212,13 +255,40 @@ function build(root, data) {
   let bar = mk("span");
   let undoButton = null;
   const setBar = () => {
-    bar.textContent = edit.on ? tx("저장 대기 {n}건 → '편집 종료' 시 저장", { n: num(pendingCount()) }) : "";
+    const pending = pendingCount();
+    bar.textContent = edit.on ? tx("저장 대기 {n}건 → '편집 종료' 시 저장", { n: num(pending) }) : "";
+    // 저장 대기는 이 브라우저에만 임시로 있다(모두가 보는 계획 값에는 아직 없다)
+    if (edit.on && pending) bar.textContent += edit.keptAt ? ` · ${tx("이 PC 에 임시 보관 {t}", { t: new Date(edit.keptAt).toLocaleTimeString() })}` : ` · ${tx("임시 보관 안 됨")}`;
     if (undoButton) undoButton.disabled = edit.saving || !edit.history.length;
   };
   // 칸에 지금 들어 있는 값: 저장 대기 중이면 그 값, 아니면 저장된 값. 미입력이면 null
   const enteredOf = (side, key, month) => {
     const row = edit.patch[side][key];
     return row && month in row ? row[month] : cellOf(data.plan[side].cells, key, month);
+  };
+
+  // KUFRI Save · History 에 넘기는 것(kufri-versions.js)
+  const versionContext = {
+    model: () => model,
+    plan: () => ({ prod: applyCells(data.plan.prod.cells, edit.patch.prod), sales: applyCells(data.plan.sales.cells, edit.patch.sales) }),
+    settings: data.settings,
+    pending: pendingCount,
+    cur: () => edit.cur,
+    setCur: (next) => {
+      edit.cur = next;
+      keepDraft();
+    },
+  };
+  // 다른 탭에서 초안이 바뀌면 그 내용으로 맞춘다(두 탭이 서로의 입력을 덮어쓰지 않게)
+  onDraftChanged = () => {
+    if (!root.isConnected || edit.saving) return;
+    const draft = readDraft();
+    if (draft) adoptDraft(draft, data.plan, usable);
+    else Object.assign(edit, { patch: { prod: {}, sales: {} }, base: { prod: {}, sales: {} }, history: [], keptAt: "", resumed: null, cur: null });
+    edit.resumed = null;
+    compute();
+    draw();
+    toast(tx("다른 탭에서 계획 입력이 바뀌었습니다"), tx("이 탭을 그 내용으로 맞췄습니다."));
   };
 
   // 편집 중인 표에 넘기는 것(kufri-matrix.js 의 options.edit)
@@ -398,6 +468,8 @@ function build(root, data) {
           editButton,
           undoButton,
           edit.on ? mk("button", { class: "btn sm", type: "button", disabled: edit.saving, onclick: cancel }, tx("변경 취소")) : null,
+          mk("button", { class: "btn sm", type: "button", disabled: edit.saving, title: tx("지금 화면의 계획을 이름을 붙여 버전으로 남깁니다. 모두가 보는 계획 값은 바뀌지 않습니다."), onclick: () => openSave(versionContext) }, "KUFRI Save"),
+          mk("button", { class: "btn sm", type: "button", disabled: edit.saving, title: tx("저장된 버전 목록"), onclick: () => openHistory(versionContext) }, "History"),
           mk("span", { class: "muted small" }, loaded ? tx("List 를 읽은 시각 {t}", { t: loaded }) : ""),
           mk("button", { class: "btn sm", type: "button", disabled: edit.on, onclick: () => load(root, true) }, tx("새로 고침")),
           mk(
@@ -406,7 +478,7 @@ function build(root, data) {
               class: "btn sm",
               type: "button",
               disabled: edit.on,
-              title: tx("마감월의 수치를 Executive KUFRI 에 발행합니다. 월말 마감을 하면 같이 발행됩니다."),
+              title: tx("마감월의 수치를 KUFRI 대시보드에 발행합니다. 월말 마감을 하면 같이 발행됩니다."),
               onclick: () => openPublish(data.vehicles),
             },
             tx("발행")
@@ -433,6 +505,17 @@ function build(root, data) {
         PLAN_SIDES.filter((side) => !usable(side)).map((side) =>
           mk("p", { class: "error small" }, tx("{s} 계획 파일({f})의 형식이나 환경이 맞지 않아 읽지 않았습니다. 그 계획은 입력할 수 없습니다.", { s: SIDE_LABEL[side], f: planFileName(side) }))
         ),
+        edit.on && edit.resumed
+          ? mk(
+              "div",
+              { class: "callout warn" },
+              tx("이 PC 에 임시로 보관해 둔 계획 입력 {n}칸({t})을 이어서 엽니다. 아직 저장되지 않았습니다 — '편집 종료'에서 저장하거나 '변경 취소'로 버립니다.", {
+                n: num(edit.resumed.cells),
+                t: edit.resumed.savedAt ? new Date(edit.resumed.savedAt).toLocaleString() : "",
+              }),
+              edit.resumed.others ? ` ${tx("그사이 다른 사람이 그중 {n}칸을 고쳐 저장했습니다. 화면에는 내 값이 보이고, 저장하면 내 값이 됩니다.", { n: num(edit.resumed.others) })}` : ""
+            )
+          : null,
         edit.on
           ? mk(
               "div",
@@ -628,6 +711,7 @@ function build(root, data) {
                 edit.patch[side] = withoutCells(edit.patch[side], own);
                 edit.base[side] = withoutCells(edit.base[side], own);
               }
+              keepDraft();
               if (pendingCount()) save(false);
               else {
                 leave();
@@ -680,6 +764,7 @@ function build(root, data) {
       failures.push(`${err.status ?? ""} ${err.message ?? ""}`.trim());
     } finally {
       edit.saving = false;
+      keepDraft(); // 저장한 쪽의 칸은 초안에서 빠진다
     }
     // 저장하는 동안 최신 내용을 다시 읽었을 수 있다
     data.plan = await loadPlan().catch(() => data.plan);
@@ -778,6 +863,7 @@ function build(root, data) {
     edit.history.push(changed.map((cell) => ({ side: cell.side, key: cell.key, month: cell.month, before: enteredOf(cell.side, cell.key, cell.month) })));
     if (edit.history.length > HISTORY_LIMIT) edit.history.shift();
     for (const cell of changed) stage(cell.side, cell.key, cell.month, cell.value);
+    keepDraft();
     compute();
     setBar();
     return true;
@@ -806,6 +892,7 @@ function build(root, data) {
     const last = edit.history.pop();
     if (!last) return;
     for (const cell of [...last].reverse()) stage(cell.side, cell.key, cell.month, cell.before);
+    keepDraft();
     compute();
     redrawTable();
     const input = findInput(last[0].side, last[0].key, last[0].month);
@@ -1006,9 +1093,9 @@ async function load(root, refresh) {
   }
 }
 
-// 저장 대기가 있는 채로 창을 닫거나 새로 고치면 브라우저가 한 번 묻는다.
+// 저장 대기를 이 브라우저에 보관하지 못한 채로 창을 닫거나 새로 고치면 브라우저가 한 번 묻는다(보관했으면 다시 열 때 이어진다).
 window.addEventListener("beforeunload", (event) => {
-  if (!pendingCount()) return;
+  if (!pendingCount() || edit.keptAt) return;
   event.preventDefault();
   event.returnValue = "";
 });

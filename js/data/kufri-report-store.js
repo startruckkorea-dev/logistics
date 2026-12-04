@@ -14,8 +14,8 @@ import { pipelineCounts, pipelineColumn } from "../domain/kufri-report.js";
 import { buildKufri } from "./kufri-source.js";
 
 const SCHEMA_VERSION = 1;
-// 발행본에 같이 남기는 기준값(재고월수 칸의 색과 Stock level criteria 에 쓴다)
-const LIMIT_KEYS = ["optimalOhLevel", "optimalItLevel", "optimalGroupLevel", "levelToleranceGood", "levelToleranceWarn"];
+// 발행본에 같이 남기는 기준값(재고월수 칸의 색과 Stock level criteria, Group Stock Flow 의 Max OH stock 에 쓴다)
+export const LIMIT_KEYS = ["optimalOhLevel", "optimalItLevel", "optimalGroupLevel", "levelToleranceGood", "levelToleranceWarn", "overstockLimit"];
 const SUBFOLDER = "KUFRI Report";
 const YEAR_PATTERN = /^\d{4}$/;
 const FILE_PATTERN = new RegExp(`^kufri-report\\.${ENV_NAME}\\.(\\d{4}-\\d{2})-closing\\.r(\\d+)\\.json$`);

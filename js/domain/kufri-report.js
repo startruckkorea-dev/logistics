@@ -99,6 +99,61 @@ export function pipelineRow({ months, month, pipeline, result }) {
   };
 }
 
+/**
+ * Group Stock Flow: 전체 합계의 월말 재고 흐름. 마감월이 든 해의 10 ~ 12월과 다음 해 12개월(표에 있는 달만).
+ * @param {object} report 발행본(months · month · groups · limits)
+ * @returns {{points: Array<{month: string, actual: boolean, oh: number, it: number, prod: number, sales: number, maxOh: number|null}>,
+ *   years: Array<{year: string, prod: number, sales: number, months: number, yeMonth: string, window: object,
+ *     it: number|null, oh: number|null, group: number|null, itLevel: number|null, ohLevel: number|null, groupLevel: number|null}>,
+ *   maxLevel: number|null}}
+ *   points.actual = 마감월까지의 달. maxOh = 그 달까지 최근 3개월 Sales 평균 × maxLevel(다음 해의 달에만, 기준이 없으면 null).
+ *   years = 두 해. prod · sales = 그 해의 합계(months = 표에 든 그 해의 달 수), it · oh · group = 12월 말 수량(표에 없으면 null),
+ *   …Level = 그 수량 ÷ window(12월까지 최근 3개월 Sales)의 평균. maxLevel = 재고 과잉 상한(개월, 발행본의 limits.overstockLimit)
+ */
+export function stockFlow(report) {
+  const { months, month, groups } = report;
+  const total = computeTotals(groups.map((g) => g.result), months.length);
+  const first = month.slice(0, 4);
+  const second = String(Number(first) + 1);
+  const limit = report.limits?.overstockLimit;
+  const maxLevel = typeof limit === "number" && limit > 0 ? limit : null;
+  const at = (list, i) => list[i] || 0;
+  const points = [];
+  months.forEach((m, i) => {
+    const year = m.slice(0, 4);
+    if (!((year === first && m.slice(5) >= "10") || year === second)) return;
+    points.push({
+      month: m,
+      actual: m <= month,
+      oh: at(total.oh, i),
+      it: at(total.it, i),
+      prod: at(total.prod, i),
+      sales: at(total.sales, i),
+      maxOh: maxLevel != null && year === second ? salesWindow(months, total.sales, m).average * maxLevel : null,
+    });
+  });
+  const years = [first, second].map((year) => {
+    let prod = 0;
+    let sales = 0;
+    let count = 0;
+    months.forEach((m, i) => {
+      if (m.slice(0, 4) !== year) return;
+      prod += at(total.prod, i);
+      sales += at(total.sales, i);
+      count++;
+    });
+    const yeMonth = `${year}-12`;
+    const ye = months.indexOf(yeMonth);
+    const window = salesWindow(months, total.sales, yeMonth);
+    const it = ye < 0 ? null : at(total.it, ye);
+    const oh = ye < 0 ? null : at(total.oh, ye);
+    const group = ye < 0 ? null : it + oh;
+    const levelOf = (quantity) => (quantity == null ? null : level(quantity, window.average));
+    return { year, prod, sales, months: count, yeMonth, window, it, oh, group, itLevel: levelOf(it), ohLevel: levelOf(oh), groupLevel: levelOf(group) };
+  });
+  return { points, years, maxLevel };
+}
+
 /** 여러 행의 상태별 대수를 더한다 */
 export function sumPipelines(list) {
   const out = { a: 0, b: 0, c: 0, d: 0 };

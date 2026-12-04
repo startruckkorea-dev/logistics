@@ -1,4 +1,4 @@
-// KUFRI 발행 — 마감월의 KUFRI 계산 결과를 발행본으로 저장한다(Executive KUFRI 화면이 읽는다).
+// KUFRI 발행 — 마감월의 KUFRI 계산 결과를 발행본으로 저장한다(KUFRI 대시보드가 읽는다).
 //   월말 마감(logistics-closing.js)이 재고 마감에 이어 같이 발행하고, KUFRI 화면의 "발행" 버튼으로 발행만 다시 할 수도 있다.
 // 발행 계산의 기준일은 마감월 다음 달 1일이다. Current Status 는 누른 순간의 값이므로,
 // 다음 달의 상태 갱신을 반영하기 전에 발행해야 월말의 상태가 남는다.
@@ -11,7 +11,7 @@ import { num } from "../app/charts.js";
 import { addMonths, monthOf } from "../domain/dates.js";
 import { loadModelMaster } from "../data/masters.js";
 import { loadSettings, checkSettings } from "../data/settings-store.js";
-import { loadPlan, planCells } from "../data/kufri-plan-store.js";
+import { loadLatestOfficial } from "../data/kufri-version-store.js";
 import { buildReport, saveReport, nextRevision, reportFileName, reportFolders } from "../data/kufri-report-store.js";
 
 const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponent(v.commission_no)).join(",")}`;
@@ -20,17 +20,18 @@ const commLink = (list) => `#/logistics?comm=${list.map((v) => encodeURIComponen
  * 발행할 내용을 만든다(저장하지 않는다).
  * @param {object[]} vehicles 차량 목록
  * @param {string} month 마감월
- * @returns {Promise<{report: object, checks: object, revision: number} | {skip: string}>}
- *   skip = 발행할 수 없는 까닭(기준값 파일이 없거나 형식이 맞지 않는다, 계획 파일을 쓸 수 없다)
+ * @returns {Promise<{report: object, checks: object, revision: number, official: string} | {skip: string}>}
+ *   official = 계획 값으로 쓴 정식본의 이름(정식본이 없으면 빈 글 — 계획 값 없이 계산한다).
+ *   skip = 발행할 수 없는 까닭(기준값 파일이 없거나 형식이 맞지 않는다)
  */
 export async function prepareReport(vehicles, month) {
-  // 계획 값은 저장되어 있는 최신 내용으로 계산한다(다른 사람이 그사이 저장했을 수 있다)
-  const [models, settings, plan] = await Promise.all([loadModelMaster(), loadSettings(), loadPlan({ refresh: true })]);
+  // 계획 값은 가장 최근 정식본의 것으로 계산한다(그사이 새 정식본이 저장되었을 수 있어 다시 읽는다)
+  const [models, settings, official] = await Promise.all([loadModelMaster(), loadSettings(), loadLatestOfficial({ refresh: true })]);
   if (settings.missing) return { skip: tx("기준값 파일이 없습니다.") };
   if (!settings.data || settings.wrongEnv || checkSettings(settings.data).length) return { skip: tx("기준값에 형식이 맞지 않는 항목이 있습니다.") };
-  if (plan.prod.invalid || plan.prod.wrongEnv || plan.sales.invalid || plan.sales.wrongEnv) return { skip: tx("계획 파일의 형식이 맞지 않습니다.") };
-  const built = buildReport({ vehicles, models, settings: settings.data, month, publishedAt: baseDate(), plan: planCells(plan) });
-  return { ...built, revision: await nextRevision(month) };
+  const plan = { prod: official?.data.plan.prod ?? {}, sales: official?.data.plan.sales ?? {} };
+  const built = buildReport({ vehicles, models, settings: settings.data, month, publishedAt: baseDate(), plan });
+  return { ...built, revision: await nextRevision(month), official: official?.name ?? "" };
 }
 
 /**
@@ -41,7 +42,7 @@ export async function prepareReport(vehicles, month) {
  */
 export function publishNotes(month, prepared) {
   if (prepared.skip) return [mk("p", { class: "error small" }, `${tx("KUFRI 는 발행하지 않습니다.")} ${prepared.skip}`)];
-  const { checks, revision } = prepared;
+  const { checks, revision, official } = prepared;
   const listLink = (list) => mk("a", { href: commLink(list), onclick: closeModal }, tx("Logistics 에서 보기"));
   return [
     mk(
@@ -49,6 +50,9 @@ export function publishNotes(month, prepared) {
       { class: "muted small" },
       tx("KUFRI 발행: {m} 까지는 실적, {n} 부터는 산출로 계산해 저장합니다. Current Status 는 지금의 값입니다.", { m: month, n: addMonths(month, 1) })
     ),
+    official
+      ? mk("p", { class: "muted small" }, tx("계획 값: 정식본 {f}", { f: official }))
+      : mk("div", { class: "callout warn" }, tx("정식본이 없어 계획 값 없이 계산합니다. KUFRI Save 에서 정식본을 저장한 뒤 발행하세요.")),
     revision > 1 ? mk("p", { class: "muted small" }, tx("이 달은 이미 발행했습니다. 새 발행본(r{n})으로 저장하고 앞의 발행본은 남깁니다.", { n: revision })) : null,
     checks.early.length
       ? mk(

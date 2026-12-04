@@ -1,5 +1,5 @@
-// KUFRI Save · History — 지금 화면의 계획(모두가 보는 계획 값에 내 저장 대기를 얹은 것)을 이름을 붙여 버전으로 남기고, 남긴 버전을 본다.
-// 버전을 남겨도 모두가 보는 계획 값은 바뀌지 않는다(그것은 KUFRI 화면의 "편집 종료 → 저장"이 한다).
+// KUFRI Save · History — 지금 화면의 계획(내 초안)을 이름을 붙여 버전으로 남기고, 남긴 버전을 보고, 내 초안으로 불러온다(되돌리기).
+// 다른 사람의 계획은 버전 파일로만 받는다: Production 쪽만 · Sales 쪽만 골라 불러올 수 있다.
 // 규칙은 domain/kufri-version.js, 파일은 data/kufri-version-store.js.
 import { mk } from "../lib/dom.js";
 import { ENV } from "../lib/config.js";
@@ -41,11 +41,12 @@ const timeText = (iso) => {
  * KUFRI 화면이 넘겨 주는 것.
  * @typedef {object} VersionContext
  * @property {() => object} model 지금의 계산 결과(buildKufri)
- * @property {() => {prod: object, sales: object}} plan 지금 화면의 계획 값(저장 대기를 얹은 것)
+ * @property {() => {prod: object, sales: object}} plan 지금 화면의 계획 값
  * @property {object} settings 기준값
- * @property {() => number} pending 저장 대기 칸 수
- * @property {() => null|{name: string, kind: string, signature: string}} cur 마지막으로 남긴 버전
+ * @property {() => boolean} hasDraft 내 초안이 있는지(없으면 화면의 계획은 정식본 그대로다)
+ * @property {() => null|{name: string, kind: string, signature: string}} cur 마지막으로 남기거나 불러온 버전
  * @property {(cur: object) => void} setCur
+ * @property {(version: object, sides: string[]) => void} restore 버전의 계획 값을 고른 쪽만 내 초안으로 불러온다
  */
 
 /** KUFRI Save 창 */
@@ -149,7 +150,6 @@ export async function openSave(ctx) {
     if (event.key === "Enter" && !event.isComposing) save();
   });
 
-  const pending = ctx.pending();
   openModal(
     "KUFRI Save",
     [
@@ -166,13 +166,7 @@ export async function openSave(ctx) {
       mk("div", { class: "kv-line" }, note),
       mk("label", { class: "kv-line" }, official, " ", tx("정식본으로 저장"), " ", warn),
       cur && isOfficialName(cur.name) ? mk("p", { class: "muted small" }, tx("지금 연 버전은 정식본({f})입니다. 저장하면 새 버전으로 남습니다.", { f: cur.name })) : null,
-      mk(
-        "p",
-        { class: "muted small" },
-        pending
-          ? tx("지금 화면의 계획(저장된 계획 값 + 저장 대기 {n}칸)을 버전으로 남깁니다. 모두가 보는 계획 값은 바뀌지 않습니다.", { n: num(pending) })
-          : tx("지금 화면의 계획을 버전으로 남깁니다. 모두가 보는 계획 값은 바뀌지 않습니다.")
-      ),
+      mk("p", { class: "muted small" }, tx("지금 화면의 계획을 버전으로 남깁니다.")),
       mk("p", { class: "muted small" }, `${tx("저장 폴더")}(${ENV.label}): ${versionFolders().join(" → ")}`),
     ],
     [mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("취소")), confirm]
@@ -190,6 +184,56 @@ function download(version) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// 되돌리기: 버전의 계획 값을 내 초안으로 불러온다. 쪽을 골라 불러올 수 있고, 남기지 않은 초안은 먼저 자동으로 보관한다
+function openRestore(ctx, item) {
+  const version = item.data;
+  const SIDES = { both: ["prod", "sales"], prod: ["prod"], sales: ["sales"] };
+  const select = mk(
+    "select",
+    null,
+    mk("option", { value: "both" }, tx("Production · Sales 둘 다")),
+    mk("option", { value: "prod" }, tx("Production 만")),
+    mk("option", { value: "sales" }, tx("Sales 만"))
+  );
+  const confirm = mk("button", { class: "btn primary", type: "button" }, tx("버전 되돌리기"));
+  const cur = ctx.cur();
+  // 내 초안이 버전으로 남아 있지 않으면 불러오기 전에 자동으로 보관한다
+  const unsaved = ctx.hasDraft() && !(cur && cur.signature === planSignature(ctx.plan()));
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = true;
+    try {
+      if (unsaved) {
+        const names = (await listVersions({ refresh: true })).map((entry) => entry.name);
+        const kept = buildVersion({ model: ctx.model(), plan: ctx.plan(), settings: ctx.settings, baseDate: baseDate(), name: nextWorkingName(names, baseDate()), kind: "working", auto: true, savedAt: new Date().toISOString() });
+        const saved = await saveVersion(kept);
+        if (!saved.ok) {
+          toast(tx("지금 계획을 보관하지 못해 되돌리지 않았습니다"), saved.code);
+          confirm.disabled = false;
+          return;
+        }
+      }
+      closeModal();
+      ctx.restore(version, SIDES[select.value]);
+      toast(tx("{f} 을 불러왔습니다", { f: version.name }), select.value === "both" ? "" : tx(select.value === "prod" ? "Production 만" : "Sales 만"));
+    } catch (err) {
+      console.error(err);
+      toast(tx("저장 실패"), `${err.status ?? ""} ${err.message ?? ""}`.trim());
+      confirm.disabled = false;
+    }
+  });
+  openModal(
+    tx("버전 되돌리기"),
+    [
+      mk("p", null, tx("{f} 의 계획 값을 내 초안으로 불러옵니다. 버전 파일은 바뀌지 않습니다.", { f: version.name })),
+      mk("p", null, mk("label", null, tx("불러올 쪽"), " ", select)),
+      mk("p", { class: "muted small" }, tx("한쪽만 고르면 다른 쪽은 지금 내 초안의 값을 그대로 둡니다.")),
+      item.damaged ? mk("div", { class: "callout warn" }, tx("이 버전은 저장한 뒤 내용이 바뀌었습니다(체크섬 불일치).")) : null,
+      mk("p", { class: "muted small" }, unsaved ? tx("지금 내 초안은 버전으로 남아 있지 않아, 불러오기 전에 작업본으로 자동 보관합니다.") : tx("지금 화면의 계획은 버전으로 남아 있어 따로 보관하지 않습니다.")),
+    ],
+    [mk("button", { class: "btn", type: "button", onclick: closeModal }, tx("취소")), confirm]
+  );
 }
 
 /** History 창 */
@@ -227,8 +271,7 @@ export async function openHistory(ctx) {
       mk(
         "td",
         null,
-        unchanged ? cur.name : mk("span", { class: "muted" }, tx("저장 안 됨 → {f}", { f: nextWorkingName(names, baseDate()) })),
-        ctx.pending() ? mk("div", { class: "muted small" }, tx("저장 대기 {n}칸 포함", { n: num(ctx.pending()) })) : null
+        unchanged ? cur.name : mk("span", { class: "muted" }, tx("저장 안 됨 → {f}", { f: nextWorkingName(names, baseDate()) }))
       ),
       mk("td", null, ""),
       mk("td", null, ""),
@@ -257,7 +300,12 @@ export async function openHistory(ctx) {
         mk("td", null, item.modifiedBy),
         mk("td", { class: "mono" }, data?.baseDate ?? ""),
         mk("td", null, summaryText(data?.summary)),
-        mk("td", { class: "kv-acts" }, data ? mk("button", { class: "btn sm", type: "button", onclick: () => download(data) }, tx("내보내기")) : null)
+        mk(
+          "td",
+          { class: "kv-acts" },
+          data ? mk("button", { class: "btn sm", type: "button", onclick: () => openRestore(ctx, item) }, tx("버전 되돌리기")) : null,
+          data ? mk("button", { class: "btn sm", type: "button", onclick: () => download(data) }, tx("내보내기")) : null
+        )
       );
     });
     const more =
@@ -284,7 +332,7 @@ export async function openHistory(ctx) {
     openModal(
       "History",
       [
-        mk("p", { class: "callout" }, tx("KUFRI Save 는 지금 화면의 계획을 버전 파일로 남깁니다. 모두가 보는 계획 값은 '편집 종료 → 저장'으로만 바뀝니다.")),
+        mk("p", { class: "callout" }, tx("KUFRI Save 는 지금 화면의 계획을 버전 파일로 남깁니다. '버전 되돌리기'는 버전의 계획 값을 내 초안으로 불러옵니다. 가장 최근 정식본이 마감 발행에 쓰는 계획입니다.")),
         mk(
           "div",
           { class: "tbl-wrap" },

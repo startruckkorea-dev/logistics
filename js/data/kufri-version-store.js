@@ -1,15 +1,15 @@
 // KUFRI 버전 — KUFRI Save 로 남기는 계획(작업본 · 정식본). 파일 하나가 버전 하나다.
 //   파일: <이름>.kufri.json, Modify 폴더의 "KUFRI Version" 폴더에 쓰고 R-Download 폴더의 같은 이름 폴더에 복사한다
 //   (KUFRI 대시보드가 R-Download 것을 읽는다). 목록(History)은 Modify 폴더를 읽는다.
-//   내용: 그때의 계획 값(공유 계획에 내 저장 대기를 얹은 것)과 그 값으로 계산한 월별 결과. 차량 한 대씩의 정보는 넣지 않는다.
-// 버전을 남겨도 모두가 보는 계획 값(kufri-plan-store.js)은 바뀌지 않는다.
+//   내용: 그때의 계획 값(내 초안)과 그 값으로 계산한 월별 결과. 차량 한 대씩의 정보는 넣지 않는다.
+// 가장 최근에 저장한 정식본의 계획 값이, 초안이 없는 사람이 처음 보는 계획이자 마감 발행이 쓰는 계획이다.
 // 누가 · 언제 저장했는지는 SharePoint 의 수정한 사람 · 버전 기록에 남는다.
 import { listFolder, ensureFolder, readJsonFile, writeJsonFile } from "../lib/sharepoint.js";
 import { SHAREPOINT, ENV_NAME } from "../lib/config.js";
 import { addMonths } from "../domain/dates.js";
 import { SUM_KEYS } from "../domain/kufri.js";
 import { checkCells } from "../domain/kufri-plan.js";
-import { versionChecksum, versionSummary } from "../domain/kufri-version.js";
+import { versionChecksum, versionSummary, isOfficialName } from "../domain/kufri-version.js";
 import { LIMIT_KEYS } from "./kufri-report-store.js";
 
 const SCHEMA_VERSION = 1;
@@ -93,6 +93,23 @@ export function loadVersion(item) {
     loaded.set(key, reading);
   }
   return loaded.get(key);
+}
+
+/**
+ * 가장 최근에 저장한 정식본. 읽을 수 없거나 체크섬이 맞지 않는 정식본은 건너뛴다.
+ * @param {{refresh?: boolean}} [options]
+ * @returns {Promise<null|{name: string, data: object, modifiedAt: string, modifiedBy: string, skipped: number}>}
+ *   정식본이 없으면 null. skipped = 건너뛴(더 최근의) 정식본 수
+ */
+export async function loadLatestOfficial(options = {}) {
+  let skipped = 0;
+  for (const item of await listVersions(options)) {
+    if (!isOfficialName(item.name)) continue;
+    const version = await loadVersion(item);
+    if (version.data?.kind === "official" && !version.damaged) return { ...version, skipped };
+    skipped++;
+  }
+  return null;
 }
 
 /**
